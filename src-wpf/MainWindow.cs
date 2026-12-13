@@ -125,6 +125,8 @@ namespace ClaudeGuardStudio
         private bool isChecking = false;
         private bool isLaunching = false;
         private bool sentinelBusy = false;
+        private VpnRuntimeMode lastObservedMode = VpnRuntimeMode.Disconnected;
+        private bool lastObservedTunnelUp = false;
         private DateTime lastSentinelKillUtc = DateTime.MinValue;
         private int accountRefreshGen = 0;
         private bool allowRealExit = false;
@@ -261,6 +263,9 @@ namespace ClaudeGuardStudio
                 }
 
                 // Parallel startup: routing mode + 18-point audit + node list all run concurrently!
+                lastObservedMode = CoreManager.GetCurrentMode();
+                string initReason;
+                lastObservedTunnelUp = AuditEngine.QuickCheckProxyAndTun(out initReason);
                 var tMode = ClashController.GetRoutingModeAsync();
                 var tAudit = RunAuditAsync();
                 var tNodes = LoadClashNodesAsync();
@@ -631,6 +636,7 @@ namespace ClaudeGuardStudio
             };
             return new ScrollViewer
             {
+                Focusable = false,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Content = inner

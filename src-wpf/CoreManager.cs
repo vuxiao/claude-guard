@@ -466,7 +466,8 @@ namespace ClaudeGuardStudio
                 var procs = Process.GetProcessesByName("verge-mihomo");
                 bool any = procs.Length > 0;
                 foreach (var p in procs) DisposeProcessQuietly(p);
-                return any;
+                if (!any) return false;
+                return SecurityHelpers.IsPortOpen("127.0.0.1", ExternalMixedPort, 200);
             }
             catch { return false; }
         }

@@ -184,25 +184,14 @@ namespace ClaudeGuardStudio
         }
 
         // ==================== VPN & CUSTOM INTERACTIONS ====================
-        private void UpdateVpnButtonUI(bool busy)
+        private void ApplyVpnButtonUI(VpnRuntimeMode mode, WholePcStatus pc)
         {
             if (btnVpnToggle == null) return;
-            var mode = CoreManager.GetCurrentMode();
-            if (busy)
-            {
-                btnVpnToggle.IsEnabled = false;
-                btnVpnToggle.Style = (Style)FindResource("SecondaryButton");
-                btnVpnToggle.Content = "正在配置...";
-                txtSidebarVpnMode.Text = "正在切换环境...";
-                txtSidebarVpnMode.Foreground = BrushOf("#FF9500");
-                return;
-            }
             btnVpnToggle.IsEnabled = true;
-            var pc = SystemEnvironmentManager.InspectStatus();
             if (mode == VpnRuntimeMode.BuiltInCore)
             {
                 btnVpnToggle.Style = (Style)FindResource("ConnectedButton");
-                btnVpnToggle.Content = pc.IsAllTakenOver ? "整机已接管 · 还原" : "已连接 · 一键还原";
+                btnVpnToggle.Content = (pc != null && pc.IsAllTakenOver) ? "整机已接管 · 还原" : "已连接 · 一键还原";
                 txtSidebarVpnMode.Text = "● 内置 VPN · 整机接管中";
                 txtSidebarVpnMode.Foreground = BrushOf("#1B8A3D");
             }
@@ -217,10 +206,27 @@ namespace ClaudeGuardStudio
             {
                 btnVpnToggle.Style = (Style)FindResource("PrimaryButton");
                 btnVpnToggle.Content = "一键开启美区 AI 环境";
-                txtSidebarVpnMode.Text = "○ 国内日常模式";
+                txtSidebarVpnMode.Text = "○ 未连接 · 国内日常";
                 txtSidebarVpnMode.Foreground = BrushOf("#8E8E93");
                 txtSidebarSpeed.Text = "↑ 0 B/s   ↓ 0 B/s";
             }
+        }
+
+        private void UpdateVpnButtonUI(bool busy)
+        {
+            if (btnVpnToggle == null) return;
+            if (busy)
+            {
+                btnVpnToggle.IsEnabled = false;
+                btnVpnToggle.Style = (Style)FindResource("SecondaryButton");
+                btnVpnToggle.Content = "正在配置...";
+                txtSidebarVpnMode.Text = "正在切换环境...";
+                txtSidebarVpnMode.Foreground = BrushOf("#FF9500");
+                return;
+            }
+            var mode = CoreManager.GetCurrentMode();
+            var pc = SystemEnvironmentManager.InspectStatus();
+            ApplyVpnButtonUI(mode, pc);
         }
 
         private void StartLiveTrafficFeed()
@@ -526,35 +532,75 @@ namespace ClaudeGuardStudio
                 {
                     bool ksOn = (chkKillSwitch != null && chkKillSwitch.IsChecked == true);
                     string modeNow = currentRoutingMode;
-                    var tunCheck = await Task.Run(() =>
+                    var liveProbe = await Task.Run(() =>
                     {
+                        var m = CoreManager.GetCurrentMode();
+                        var pc = SystemEnvironmentManager.InspectStatus();
                         string r;
                         bool ok = AuditEngine.QuickCheckProxyAndTun(out r);
-                        return Tuple.Create(ok, r);
+                        return Tuple.Create(m, pc, ok, r);
                     });
 
-                    if (!tunCheck.Item1)
+                    VpnRuntimeMode liveMode = liveProbe.Item1;
+                    WholePcStatus livePc = liveProbe.Item2;
+                    bool tunOk = liveProbe.Item3;
+                    string tunReason = liveProbe.Item4;
+
+                    // Always keep Sidebar VPN Mode + Hero Button 100% live-synced!
+                    if (btnVpnToggle != null && btnVpnToggle.IsEnabled)
+                        ApplyVpnButtonUI(liveMode, livePc);
+
+                    bool modeChanged = (liveMode != lastObservedMode);
+                    bool tunnelRecovered = (!lastObservedTunnelUp && tunOk);
+                    lastObservedMode = liveMode;
+                    lastObservedTunnelUp = tunOk;
+
+                    if (!tunOk)
                     {
                         if (txtSidebarSentinel != null)
                         {
                             txtSidebarSentinel.Text = "● 隧道中断 · 哨兵警戒";
                             txtSidebarSentinel.Foreground = BrushOf("#D92D20");
                         }
+                        // Immediately reflect disconnected state on Top Pill, Hero Card & Summary (never leave stale 100/San Jose!)
+                        if (!isChecking)
+                        {
+                            topStatusDot.Fill = BrushOf("#FF3B30");
+                            txtTopStatus.Text = "代理已断开 · 已拦截";
+                            txtTopStatus.Foreground = BrushOf("#D92D20");
+                            if (currentDisplayedScore > 0)
+                                AnimateScoreRing(0, Color.FromRgb(255, 59, 48));
+                            txtScoreLabel.Text = "已断开";
+                            txtHeroLocation.Text = "代理隧道已断开";
+                            txtHeroMeta.Text = tunReason + " · 点击右侧按钮可一键开启内置美区 VPN";
+                            txtSumNode.Text = "已断开";
+                            txtSumNodeSub.Text = tunReason;
+                            txtSumAudit.Text = "隧道中断";
+                            txtSumAuditSub.Text = "安全门禁已拦截启动";
+                        }
+
                         if (ksOn && !killSwitchTriggered)
                         {
                             killSwitchTriggered = true;
                             int killed = await Task.Run(() => AccountManager.StopClaudeProcesses());
-                            string msg = killed > 0 ? string.Format("代理断开 ({0})，已急停 {1} 个 Claude 进程", tunCheck.Item2, killed) : ("代理异常：" + tunCheck.Item2);
+                            string msg = killed > 0 ? string.Format("代理断开 ({0})，已急停 {1} 个 Claude 进程", tunReason, killed) : ("代理异常：" + tunReason);
                             AddLog("KILL-SWITCH", msg);
                             toast.Show(msg, "fail", 5000);
                         }
                         return;
                     }
-                    else if (killSwitchTriggered)
+                    else if (killSwitchTriggered || tunnelRecovered || modeChanged)
                     {
-                        killSwitchTriggered = false;
-                        AddLog("KILL-SWITCH", "网络隧道已恢复");
-                        toast.Show("网络隧道已恢复在线", "ok");
+                        if (killSwitchTriggered)
+                        {
+                            killSwitchTriggered = false;
+                            AddLog("KILL-SWITCH", "网络隧道已恢复");
+                            toast.Show("网络隧道已恢复在线，正在自动复检...", "ok");
+                        }
+                        if (!isChecking)
+                        {
+                            await Task.WhenAll(RunAuditAsync(), LoadClashNodesAsync());
+                        }
                     }
 
                     // Real-time Mihomo /connections sentinel (off UI thread)
