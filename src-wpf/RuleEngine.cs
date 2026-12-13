@@ -60,14 +60,19 @@ namespace ClaudeGuardStudio
         };
         public static readonly string[] PinnedStunPorts = new string[] { "3478", "5349", "19302" };
 
-        // Anti-leak REJECT rules
+        // Hard protocol-level blockers pinned at the VERY TOP of rules (before all domain rules!)
+        public static readonly string[] TopHardRejectRules = new string[]
+        {
+            "IP-CIDR6,::/0,REJECT,no-resolve",
+            "AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
+            "DST-PORT,853,REJECT"
+        };
+
+        // Anti-leak REJECT rules (domains & HTTPDNS)
         public static readonly string[] AntiLeakRejectRules = new string[]
         {
             "DOMAIN-SUFFIX,gs-loc.apple.com,REJECT",
             "DOMAIN-SUFFIX,gs-loc-cn.apple.com,REJECT",
-            "IP-CIDR6,::/0,REJECT,no-resolve",
-            "AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
-            "DST-PORT,853,REJECT",
             "DOMAIN-KEYWORD,stun.,REJECT",
             "DOMAIN-SUFFIX,cloudflareinsights.com,REJECT",
             "DOMAIN-SUFFIX,dns.alidns.com,REJECT",
@@ -421,6 +426,9 @@ namespace ClaudeGuardStudio
 
             // 5. Complete Granular 2026 Rules
             sb.AppendLine("rules:");
+            // Hard protocol-level blockers at absolute top (forces pure TCP TLS 1.3, blocks QUIC UDP/443, IPv6 & DoT)
+            foreach (var hr in TopHardRejectRules)
+                sb.AppendLine("  - " + YamlQuote(hr));
             // Audit probe domains pinned to GroupClaude so health checks measure Claude's exact exit
             foreach (var d in AuditProbeDomains)
                 sb.AppendLine("  - " + YamlQuote("DOMAIN-SUFFIX," + d + "," + GroupClaude));

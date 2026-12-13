@@ -269,11 +269,23 @@ namespace ClaudeGuardStudio
             public int FakeIpTunSockets;
             public int LocalOrLanSockets;
             public int DirectPublicSockets;
+            public int UdpEndpoints;
             public List<string> DirectPublicTargets = new List<string>();
         }
 
         [DllImport("iphlpapi.dll", SetLastError = true)]
         private static extern uint GetExtendedTcpTable(IntPtr pTcpTable, ref int dwOutBufLen, bool sort, int ipVersion, int tblClass, uint reserved);
+
+        [DllImport("iphlpapi.dll", SetLastError = true)]
+        private static extern uint GetExtendedUdpTable(IntPtr pUdpTable, ref int dwOutBufLen, bool sort, int ipVersion, int tblClass, uint reserved);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_UDPROW_OWNER_PID
+        {
+            public uint localAddr;
+            public uint localPort;
+            public uint owningPid;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct MIB_TCPROW_OWNER_PID
@@ -362,6 +374,32 @@ namespace ClaudeGuardStudio
                 finally
                 {
                     Marshal.FreeHGlobal(buf);
+                }
+
+                // Also audit OS Kernel UDP socket table via GetExtendedUdpTable (iphlpapi.dll)
+                int udpBufSize = 0;
+                const int UDP_TABLE_OWNER_PID = 1;
+                GetExtendedUdpTable(IntPtr.Zero, ref udpBufSize, false, AF_INET, UDP_TABLE_OWNER_PID, 0);
+                if (udpBufSize > 0)
+                {
+                    IntPtr uBuf = Marshal.AllocHGlobal(udpBufSize);
+                    try
+                    {
+                        if (GetExtendedUdpTable(uBuf, ref udpBufSize, false, AF_INET, UDP_TABLE_OWNER_PID, 0) == 0)
+                        {
+                            int uCount = Marshal.ReadInt32(uBuf);
+                            int uSize = Marshal.SizeOf(typeof(MIB_UDPROW_OWNER_PID));
+                            IntPtr uPtr = new IntPtr(uBuf.ToInt64() + 4);
+                            for (int i = 0; i < uCount; i++)
+                            {
+                                var uRow = (MIB_UDPROW_OWNER_PID)Marshal.PtrToStructure(uPtr, typeof(MIB_UDPROW_OWNER_PID));
+                                uPtr = new IntPtr(uPtr.ToInt64() + uSize);
+                                if (claudePids.Contains((int)uRow.owningPid))
+                                    result.UdpEndpoints++;
+                            }
+                        }
+                    }
+                    finally { Marshal.FreeHGlobal(uBuf); }
                 }
             }
             catch { }

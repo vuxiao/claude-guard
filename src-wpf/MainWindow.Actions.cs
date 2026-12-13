@@ -692,9 +692,10 @@ namespace ClaudeGuardStudio
             int osTun = osSock != null ? osSock.FakeIpTunSockets : 0;
             int osLoc = osSock != null ? osSock.LocalOrLanSockets : 0;
             int osPub = osSock != null ? osSock.DirectPublicSockets : 0;
-            txtTrafficSummary.Text = string.Format("Mihomo 活跃 {0}（美区 {1} · 拦截 {2}）· OS内核套接字(TUN:{3} 本地:{4} 公网直连:{5}) · WFP硬锁 {6}",
+            int osUdp = osSock != null ? osSock.UdpEndpoints : 0;
+            txtTrafficSummary.Text = string.Format("Mihomo 活跃 {0}（美区 {1} · 拦截 {2}）· OS内核(TCP-TUN:{3} UDP:{4} 本地:{5} 公网直连:{6}) · WFP硬锁 {7}",
                 traffic.LiveConnections.Count, traffic.ProxiedConns, traffic.RejectedConns,
-                osTun, osLoc, osPub,
+                osTun, osUdp, osLoc, osPub,
                 KernelFirewallGuard.IsKernelLockActiveCached ? "ON" : "OFF");
             txtTrafficSummary.Foreground = (traffic.DirectLeakConns > 0 || osPub > 0) ? BrushOf("#D92D20") : BrushOf("#1B8A3D");
 

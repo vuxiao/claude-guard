@@ -682,7 +682,7 @@ namespace ClaudeGuardStudio
                     var arr = obj["rules"] as System.Collections.ArrayList;
 
                     int count = arr != null ? arr.Count : 0;
-                    int checkN = Math.Min(25, count);
+                    int checkN = Math.Min(32, count);
                     var seenD = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     var seenP = new HashSet<string>();
 
