@@ -236,6 +236,13 @@ namespace ClaudeGuardStudio
                 // 6. Align Claude Desktop locale=en-US (unified helper in AccountManager)
                 AccountManager.EnsureClaudeEnUsLocale(AccountManager.FindClaudeDataDir());
                 log.AppendLine("✓ 已对齐 Claude 客户端语言 (locale=en-US)");
+
+                // 7. Enable Windows Kernel WFP Firewall 0ms Kill-Switch (blocks all direct public IPv4/IPv6 for Claude)
+                string fwSummary;
+                if (KernelFirewallGuard.EnableKernelLock(out fwSummary))
+                    log.AppendLine("✓ " + fwSummary);
+                else
+                    log.AppendLine("⚠ " + fwSummary);
             }).ConfigureAwait(false);
 
             return Tuple.Create(allOk, log.ToString().Trim());
@@ -256,7 +263,8 @@ namespace ClaudeGuardStudio
 
                 CoreManager.StopBuiltInVpn();
                 CoreManager.CleanupTemporaryFiles();
-                log.AppendLine("✓ 已断开内置美国 VPN 并回收 ClaudeGuardTUN 网卡");
+                KernelFirewallGuard.DisableKernelLock();
+                log.AppendLine("✓ 已断开内置美国 VPN、回收 TUN 网卡并清除 WFP 防火墙硬锁（零残留）");
                 if (CoreManager.RestoreExternalClashServiceIfStopped())
                     log.AppendLine("✓ 已自动恢复外部 Clash Verge 服务（可随时正常打开）");
 

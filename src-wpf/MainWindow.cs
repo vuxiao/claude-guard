@@ -211,6 +211,19 @@ namespace ClaudeGuardStudio
                 }
                 AddLog("INFO", "Claude Guard 已启动（整机美区 AI 环境引擎）");
 
+                // Subscribe to 0ms kernel unexpected-exit event (instant kill-switch without waiting for 5s timer!)
+                CoreManager.OnCoreUnexpectedExit += killed =>
+                {
+                    this.Dispatcher.BeginInvoke((Action)(() =>
+                    {
+                        killSwitchTriggered = true;
+                        string msg = string.Format("内置内核意外退出！已 0ms 瞬杀 {0} 个 Claude 进程（WFP 防火墙硬锁已阻断全部公网直连）", killed);
+                        AddLog("0MS-KILL", msg);
+                        toast.Show(msg, "fail", 7000);
+                        UpdateVpnButtonUI(false);
+                    }));
+                };
+
                 // Zero-config auto-bootstrap: download Mihomo + GeoData + MRS rulesets automatically if missing
                 if (!CoreManager.AreCoreAssetsComplete())
                 {

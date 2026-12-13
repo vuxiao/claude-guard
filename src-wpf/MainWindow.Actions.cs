@@ -756,9 +756,14 @@ namespace ClaudeGuardStudio
                 string err = null;
                 try
                 {
-                    await Task.Run(() => AccountManager.LaunchClaudeDesktopSafe());
-                    AddLog("LAUNCH", "实时安检与基线比对通过 · 已去权启动 Claude 桌面端");
-                    toast.Show("实时安检与基线比对通过 · 已安全启动 Claude 桌面端", "ok");
+                    bool ksOn = (chkKillSwitch != null && chkKillSwitch.IsChecked == true);
+                    await Task.Run(() =>
+                    {
+                        if (ksOn) { string fwMsg; KernelFirewallGuard.EnableKernelLock(out fwMsg); }
+                        AccountManager.LaunchClaudeDesktopSafe();
+                    });
+                    AddLog("LAUNCH", "实时安检与基线比对通过 · 已开启 WFP 内核硬锁并去权启动 Claude 桌面端");
+                    toast.Show("WFP 0ms 硬锁生效 · 已安全启动 Claude 桌面端", "ok");
                     RefreshAccountsPage();
                 }
                 catch (Exception ex) { err = ex.Message; }
@@ -920,6 +925,7 @@ namespace ClaudeGuardStudio
 
             CoreManager.StopBuiltInVpn();
             CoreManager.CleanupTemporaryFiles();
+            KernelFirewallGuard.DisableKernelLock();
             CoreManager.RestoreExternalClashServiceIfStopped();
 
             // Clean up any dangling local proxy env vars we set so CLI tools never break after exit

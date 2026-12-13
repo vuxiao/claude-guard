@@ -52,9 +52,12 @@ namespace ClaudeGuardStudio
 
         private static Process builtInProcess = null;
         private static bool builtInRunningCached = false;
+        private static volatile bool intentionalStop = false;
         private static DateTime lastProcProbe = DateTime.MinValue;
         private static CancellationTokenSource trafficCts = null;
         private static string cachedSecret = null;
+
+        public static event Action<int> OnCoreUnexpectedExit;
 
         private static readonly string[] MirrorPrefixes = new string[]
         {
@@ -440,12 +443,23 @@ namespace ClaudeGuardStudio
                 p.EnableRaisingEvents = true;
                 p.Exited += (s, e) =>
                 {
+                    bool unexpected = false;
                     lock (stateLock)
                     {
                         if (ReferenceEquals(builtInProcess, p))
                         {
                             builtInRunningCached = false;
+                            unexpected = !intentionalStop;
                         }
+                    }
+                    if (unexpected)
+                    {
+                        Task.Run(() =>
+                        {
+                            int killed = AccountManager.StopClaudeProcesses();
+                            var handler = OnCoreUnexpectedExit;
+                            if (handler != null) { try { handler(killed); } catch { } }
+                        });
                     }
                 };
             }
@@ -559,6 +573,7 @@ namespace ClaudeGuardStudio
                             }
                         };
 
+                        intentionalStop = false;
                         p.Start();
                         SecurityHelpers.AttachChildToKillOnCloseJob(p);
                         lock (stateLock) { AttachManagedProcess(p); }
@@ -642,6 +657,7 @@ namespace ClaudeGuardStudio
 
         public static void StopBuiltInVpn()
         {
+            intentionalStop = true;
             StopTrafficMonitor();
             Process procToKill = null;
             lock (stateLock)
