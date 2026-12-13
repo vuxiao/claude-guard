@@ -25,36 +25,56 @@ namespace ClaudeGuardStudio
 {
     public partial class MainWindow
     {
-        private void StartScoreRingSpinner()
+        private double ringTargetScore = 0;
+        private Color ringCurrentColor = Color.FromRgb(0, 122, 255);
+        private Color ringTargetColor = Color.FromRgb(0, 122, 255);
+
+        private void EnsureScoreRingLoopRunning()
         {
-            if (scoreAnimTimer != null) { scoreAnimTimer.Stop(); scoreAnimTimer = null; }
-            if (scoreArcPath == null || scoreArcRotate == null) return;
-            scoreArcPath.Stroke = BrushOf("#007AFF");
-            scoreArcPath.Data = BuildArcGeometry(46, 46, 42, 115.0);
-            var spin = new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(950))
+            if (scoreAnimTimer != null) return;
+            scoreAnimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            scoreAnimTimer.Tick += (s, e) =>
             {
-                RepeatBehavior = RepeatBehavior.Forever
+                // Smooth exponential ease-out (Apple spring feel) for BOTH score arc AND stroke color
+                double diff = ringTargetScore - currentDisplayedScore;
+                currentDisplayedScore += diff * 0.16;
+
+                byte r = (byte)Math.Round(ringCurrentColor.R + (ringTargetColor.R - ringCurrentColor.R) * 0.14);
+                byte g = (byte)Math.Round(ringCurrentColor.G + (ringTargetColor.G - ringCurrentColor.G) * 0.14);
+                byte b = (byte)Math.Round(ringCurrentColor.B + (ringTargetColor.B - ringCurrentColor.B) * 0.14);
+                ringCurrentColor = Color.FromRgb(r, g, b);
+
+                if (Math.Abs(diff) < 0.25 &&
+                    Math.Abs(ringTargetColor.R - ringCurrentColor.R) <= 1 &&
+                    Math.Abs(ringTargetColor.G - ringCurrentColor.G) <= 1 &&
+                    Math.Abs(ringTargetColor.B - ringCurrentColor.B) <= 1)
+                {
+                    currentDisplayedScore = ringTargetScore;
+                    ringCurrentColor = ringTargetColor;
+                    if (!isChecking && scoreAnimTimer != null)
+                    {
+                        scoreAnimTimer.Stop();
+                        scoreAnimTimer = null;
+                    }
+                }
+
+                if (scoreArcPath != null)
+                {
+                    var br = new SolidColorBrush(ringCurrentColor);
+                    br.Freeze();
+                    scoreArcPath.Stroke = br;
+                    double angle = Math.Max(4.0, Math.Min(100.0, currentDisplayedScore)) / 100.0 * 359.5;
+                    scoreArcPath.Data = BuildArcGeometry(46, 46, 42, angle);
+                }
+                if (txtScoreNum != null)
+                {
+                    txtScoreNum.Text = ((int)Math.Round(Math.Max(0, currentDisplayedScore))).ToString();
+                }
             };
-            scoreArcRotate.BeginAnimation(RotateTransform.AngleProperty, spin);
-            if (txtScoreNum != null)
-            {
-                txtScoreNum.FontSize = 18;
-                txtScoreNum.Text = "0/18";
-            }
-            if (txtScoreLabel != null) txtScoreLabel.Text = "体检中";
+            scoreAnimTimer.Start();
         }
 
-        private void StopScoreRingSpinner()
-        {
-            if (scoreArcRotate != null)
-            {
-                scoreArcRotate.BeginAnimation(RotateTransform.AngleProperty, null);
-                scoreArcRotate.Angle = 0;
-            }
-            if (txtScoreNum != null) txtScoreNum.FontSize = 24;
-        }
-
-        // ==================== SMOOTH AUDIT & ANIMATED SCORE RING ====================
+        // ==================== SMOOTH AUDIT & UNIFIED LIQUID SCORE RING ====================
         private async Task RunAuditAsync()
         {
             if (isChecking) return;
@@ -65,7 +85,14 @@ namespace ClaudeGuardStudio
             txtTopStatus.Text = "正在检测 0/18...";
             topStatusDot.Fill = BrushOf("#007AFF");
             Motion.StartBreath(topStatusDot);
-            StartScoreRingSpinner();
+
+            // Start ONE unified continuous ring smoothly from 0 -> live progress -> final score (zero jump!)
+            currentDisplayedScore = 0;
+            ringTargetScore = 10;
+            ringCurrentColor = Color.FromRgb(0, 122, 255);
+            ringTargetColor = Color.FromRgb(0, 122, 255);
+            if (txtScoreLabel != null) txtScoreLabel.Text = "体检中";
+            EnsureScoreRingLoopRunning();
 
             currentSnap = new AuditSnapshot();
             int doneCount = 0;
@@ -83,25 +110,23 @@ namespace ClaudeGuardStudio
                         UpdateAuditRowUI(res);
                         if (isChecking)
                         {
-                            if (txtScoreNum != null) txtScoreNum.Text = curDone + "/" + totalExpected;
+                            double pct = Math.Min(92.0, (curDone * 92.0) / totalExpected);
+                            if (pct > ringTargetScore) ringTargetScore = pct;
                             if (txtTopStatus != null) txtTopStatus.Text = "正在检测 " + curDone + "/" + totalExpected + "...";
                         }
                     }));
                 });
                 sw.Stop();
-                StopScoreRingSpinner();
                 UpdateHeroAndSummary(sw.ElapsedMilliseconds);
                 AddLog("AUDIT", string.Format("{0} 项体检完成（{1:F2}s）| 出口: {2} ({3}, CF:{4}) | DNS: {5}",
                     checkResults.Count, sw.ElapsedMilliseconds / 1000.0, currentSnap.ExitIp, currentSnap.ExitCountry, currentSnap.CfColo, currentSnap.DnsGeo));
             }
             catch (Exception ex)
             {
-                StopScoreRingSpinner();
                 AddLog("AUDIT-ERR", "体检异常：" + ex.Message);
             }
             finally
             {
-                StopScoreRingSpinner();
                 Motion.StopBreath(topStatusDot);
                 if (btnAuditRefresh != null) btnAuditRefresh.IsEnabled = true;
                 if (btnDashRefresh != null) btnDashRefresh.IsEnabled = true;
@@ -111,28 +136,9 @@ namespace ClaudeGuardStudio
 
         private void AnimateScoreRing(int targetScore, Color strokeColor)
         {
-            if (scoreAnimTimer != null)
-            {
-                scoreAnimTimer.Stop();
-                scoreAnimTimer = null;
-            }
-            scoreArcPath.Stroke = new SolidColorBrush(strokeColor);
-            double startScore = currentDisplayedScore;
-            currentDisplayedScore = targetScore;
-            int frames = 22;
-            int step = 0;
-            scoreAnimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-            scoreAnimTimer.Tick += (s, e) =>
-            {
-                step++;
-                double t = Math.Min(1.0, (double)step / frames);
-                double eased = 1.0 - Math.Pow(1.0 - t, 3);
-                double cur = startScore + (targetScore - startScore) * eased;
-                txtScoreNum.Text = ((int)Math.Round(cur)).ToString();
-                scoreArcPath.Data = BuildArcGeometry(46, 46, 42, Math.Max(4, cur) / 100.0 * 359.5);
-                if (step >= frames && scoreAnimTimer != null) { scoreAnimTimer.Stop(); scoreAnimTimer = null; }
-            };
-            scoreAnimTimer.Start();
+            ringTargetScore = Math.Max(0, Math.Min(100, targetScore));
+            ringTargetColor = strokeColor;
+            EnsureScoreRingLoopRunning();
         }
 
         private void UpdateAuditRowUI(CheckResult res)
