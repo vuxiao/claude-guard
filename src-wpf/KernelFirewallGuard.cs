@@ -132,17 +132,30 @@ namespace ClaudeGuardStudio
 
         public static bool IsWindowsFirewallEnabled()
         {
+            // Locale-independent 0ms check via Windows Firewall Policy registry keys (never breaks on GBK/Chinese netsh output!)
             try
             {
-                int rc; string o, e;
-                if (SecurityHelpers.RunProcessCapture(NetshExe, "advfirewall show allprofiles state", null, 3000, out rc, out o, out e) && rc == 0)
+                string[] profiles = new string[]
                 {
-                    return o.IndexOf("ON", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                           o.IndexOf("启用", StringComparison.OrdinalIgnoreCase) >= 0;
+                    @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile",
+                    @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile",
+                    @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\DomainProfile"
+                };
+                foreach (var p in profiles)
+                {
+                    using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(p, false))
+                    {
+                        if (key != null)
+                        {
+                            object val = key.GetValue("EnableFirewall");
+                            if (val != null && Convert.ToInt32(val) == 1)
+                                return true;
+                        }
+                    }
                 }
+                return false;
             }
-            catch { }
-            return false;
+            catch { return false; }
         }
 
         public static bool EnableKernelLock(out string summary)
