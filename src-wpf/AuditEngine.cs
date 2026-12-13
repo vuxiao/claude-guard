@@ -192,10 +192,18 @@ namespace ClaudeGuardStudio
                 return res;
             }
 
+            if (string.IsNullOrEmpty(cur.ExitIp))
+            {
+                res.HasHardDrift = true;
+                res.Diffs.Add(string.Format("当前节点未获取到出口 IP（节点超时或 502），上次基线为 {0} ({1}, {2})",
+                    prev.ExitIp, prev.City, prev.Country));
+                return res;
+            }
+
             if (!string.Equals(prev.Country, cur.Country, StringComparison.OrdinalIgnoreCase))
             {
                 res.HasHardDrift = true;
-                res.Diffs.Add(string.Format("出口国家变更：上次 {0} → 本次 {1}", prev.Country, cur.Country));
+                res.Diffs.Add(string.Format("出口国家变更：上次 {0} → 本次 {1}", prev.Country, string.IsNullOrEmpty(cur.Country) ? "未知" : cur.Country));
             }
             if (!string.Equals(prev.TimeZone, cur.TimeZone, StringComparison.OrdinalIgnoreCase))
             {
@@ -447,14 +455,24 @@ namespace ClaudeGuardStudio
             r.ElapsedMs = 1;
             if (diff.IsFirstTime)
             {
-                r.Level = CheckLevel.Ok;
-                r.Detail = string.Format("槽位 {0} 首次基线：{1} · {2} · {3}",
-                    slot, diff.Current.ExitIp, diff.Current.City, diff.Current.Asn);
+                if (string.IsNullOrEmpty(diff.Current.ExitIp))
+                {
+                    r.Level = CheckLevel.Fail;
+                    r.Detail = "当前节点未获取到出口 IP（超时或 502），无法建立基线，请在「节点」页测速切换";
+                }
+                else
+                {
+                    r.Level = CheckLevel.Ok;
+                    r.Detail = string.Format("槽位 {0} 首次基线：{1} · {2} · {3}",
+                        slot, diff.Current.ExitIp, diff.Current.City, diff.Current.Asn);
+                }
             }
             else if (diff.HasHardDrift)
             {
                 r.Level = CheckLevel.Fail;
-                r.Detail = "高危环境突变！" + string.Join("；", diff.Diffs);
+                r.Detail = string.IsNullOrEmpty(diff.Current.ExitIp)
+                    ? string.Join("；", diff.Diffs)
+                    : ("高危环境突变！" + string.Join("；", diff.Diffs));
             }
             else if (diff.HasSoftDrift)
             {
