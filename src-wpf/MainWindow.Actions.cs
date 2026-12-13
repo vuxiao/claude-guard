@@ -718,25 +718,6 @@ namespace ClaudeGuardStudio
             killSwitchTimer.Start();
         }
 
-        private void LoadRecentTrafficHistory()
-        {
-            try
-            {
-                if (!File.Exists(AuditEngine.ClaudeTrafficLogPath)) return;
-                var all = File.ReadAllLines(AuditEngine.ClaudeTrafficLogPath, Encoding.UTF8);
-                int start = Math.Max(0, all.Length - 50);
-                recentTrafficHistory.Clear();
-                for (int i = all.Length - 1; i >= start; i--)
-                {
-                    string s = all[i].Trim();
-                    if (!string.IsNullOrEmpty(s)) recentTrafficHistory.AddLast(s);
-                }
-                if (txtLiveTrafficBox != null && recentTrafficHistory.Count > 0)
-                    txtLiveTrafficBox.Text = string.Join(Environment.NewLine, recentTrafficHistory);
-            }
-            catch { }
-        }
-
         private void UpdateLiveTrafficPanel(ClashController.ClaudeTrafficAudit traffic, KernelFirewallGuard.OsKernelSocketAudit osSock)
         {
             if (traffic == null) return;

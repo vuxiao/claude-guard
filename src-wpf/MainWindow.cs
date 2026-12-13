@@ -201,21 +201,7 @@ namespace ClaudeGuardStudio
                 Motion.FadeSlideIn(pageHost, 12, 260);
 
                 UpdateResponsiveColumns();
-                string hist = AuditEngine.LoadRecentPersistentLogs(80);
-                if (!string.IsNullOrEmpty(hist))
-                {
-                    foreach (var line in hist.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        logLines.Enqueue(line);
-                        while (logLines.Count > MaxLogLines) logLines.Dequeue();
-                    }
-                    if (txtLogBox != null)
-                    {
-                        txtLogBox.Text = GetLogText();
-                        txtLogBox.ScrollToEnd();
-                    }
-                }
-                LoadRecentTrafficHistory();
+                // Always start each session with a clean, current-session-only log & traffic view (history stays in data\logs)
                 AddLog("INFO", "Claude Guard 已启动");
 
                 // Subscribe to 0ms kernel unexpected-exit event (instant kill-switch without waiting for 5s timer!)

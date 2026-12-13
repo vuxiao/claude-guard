@@ -309,7 +309,7 @@ namespace ClaudeGuardStudio
                         }
                     }
                     string line = string.Format("{0} [{1,-11}] {2}{3}",
-                        DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), tag, message, Environment.NewLine);
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), tag, message, Environment.NewLine);
                     File.AppendAllText(StudioLogPath, line, Encoding.UTF8);
                 }
             }

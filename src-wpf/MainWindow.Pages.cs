@@ -863,12 +863,28 @@ namespace ClaudeGuardStudio
                 }
                 catch { }
             };
+            var btnClearTraffic = new Button
+            {
+                Style = (Style)FindResource("SecondaryButton"),
+                Padding = new Thickness(11, 5, 11, 5),
+                Margin = new Thickness(0, 0, 6, 0),
+                FontSize = 11.5,
+                Content = "清空"
+            };
+            btnClearTraffic.Click += (s, e) =>
+            {
+                recentTrafficHistory.Clear();
+                loggedTrafficConnIds.Clear();
+                if (txtLiveTrafficBox != null) txtLiveTrafficBox.Text = "暂无连接记录（打开 Claude 后实时显示）";
+                try { if (File.Exists(AuditEngine.ClaudeTrafficLogPath)) File.WriteAllText(AuditEngine.ClaudeTrafficLogPath, "", new UTF8Encoding(false)); } catch { }
+                toast.Show("已清空流量监控记录", "info");
+            };
             var btnResetConns = new Button
             {
                 Style = (Style)FindResource("SecondaryButton"),
                 Padding = new Thickness(11, 5, 11, 5),
                 FontSize = 11.5,
-                Content = "重置全部连接"
+                Content = "重置连接"
             };
             btnResetConns.Click += async (s, e) =>
             {
@@ -876,6 +892,7 @@ namespace ClaudeGuardStudio
                 toast.Show(ok ? "已重置全部活跃连接" : "内核未在线，无法重置连接", ok ? "ok" : "warn");
             };
             trafficBtns.Children.Add(btnOpenTrafficLog);
+            trafficBtns.Children.Add(btnClearTraffic);
             trafficBtns.Children.Add(btnResetConns);
             DockPanel.SetDock(trafficBtns, Dock.Right);
             trafficHeader.Children.Add(trafficBtns);
@@ -909,9 +926,18 @@ namespace ClaudeGuardStudio
             toolRow.Children.Add(MakeDirLinkBtn("应用目录", CoreManager.AppRoot));
             toolRow.Children.Add(MakeDirLinkBtn("浏览器目录", AccountManager.GetWebBaseDir()));
             toolRow.Children.Add(MakeDirLinkBtn("日志目录", AuditEngine.LogDir));
-            var btnCopy = new Button { Style = (Style)FindResource("SecondaryButton"), Padding = new Thickness(12, 6, 12, 6), FontSize = 11.5, Content = "复制日志" };
+            var btnCopy = new Button { Style = (Style)FindResource("SecondaryButton"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 6), FontSize = 11.5, Content = "复制日志" };
             btnCopy.Click += (s, e) => { try { Clipboard.SetText(GetLogText()); toast.Show("运行日志已复制到剪贴板", "ok"); } catch { } };
             toolRow.Children.Add(btnCopy);
+            var btnClearLog = new Button { Style = (Style)FindResource("SecondaryButton"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 0, 6), FontSize = 11.5, Content = "清空日志" };
+            btnClearLog.Click += (s, e) =>
+            {
+                lock (logLines) { logLines.Clear(); }
+                if (txtLogBox != null) txtLogBox.Text = "";
+                try { if (File.Exists(AuditEngine.StudioLogPath)) File.WriteAllText(AuditEngine.StudioLogPath, "", new UTF8Encoding(false)); } catch { }
+                toast.Show("已清空运行日志", "info");
+            };
+            toolRow.Children.Add(btnClearLog);
             logStack.Children.Add(toolRow);
 
             txtLogBox = new TextBox
