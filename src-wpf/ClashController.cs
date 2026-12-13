@@ -386,8 +386,8 @@ namespace ClaudeGuardStudio
 
                         if (!isClaudeHost && !isClaudeDesktopProc) continue;
 
-                        // Ignore local loopback / private LAN / Fake-IP
-                        if (host == "localhost" || SecurityHelpers.IsPrivateOrReservedIp(destIp))
+                        // Ignore local loopback / private LAN (note: Fake-IP TCP connections have empty destIp and valid host — NEVER skip those!)
+                        if (host == "localhost" || (!string.IsNullOrEmpty(destIp) && SecurityHelpers.IsPrivateOrReservedIp(destIp)))
                             continue;
 
                         var chains = c.ContainsKey("chains") ? c["chains"] as System.Collections.ArrayList : null;
