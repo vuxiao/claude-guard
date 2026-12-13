@@ -603,10 +603,28 @@ namespace ClaudeGuardStudio
                         }
                     }
 
-                    // Real-time Mihomo /connections sentinel (off UI thread)
-                    var traffic = await ClashController.InspectClaudeConnectionsAsync();
+                    // Real-time Mihomo /connections + Windows OS Kernel TCP Table audit (both off UI thread!)
+                    var tTraffic = ClashController.InspectClaudeConnectionsAsync();
+                    var tOsSock  = Task.Run(() => KernelFirewallGuard.InspectOsClaudeTcpSockets());
+                    await Task.WhenAll(tTraffic, tOsSock);
+                    var traffic = tTraffic.Result;
+                    var osSock  = tOsSock.Result;
                     if (!traffic.ApiOk) return;
-                    UpdateLiveTrafficPanel(traffic);
+                    UpdateLiveTrafficPanel(traffic, osSock);
+
+                    if (osSock.DirectPublicSockets > 0 && modeNow != "direct")
+                    {
+                        string targets = string.Join(", ", osSock.DirectPublicTargets.ToArray());
+                        AddLog("OS-LEAK", "Windows 内核套接字检测到 Claude 直连公网 IP：" + targets);
+                        if (ksOn && (DateTime.UtcNow - lastSentinelKillUtc).TotalSeconds > 30)
+                        {
+                            lastSentinelKillUtc = DateTime.UtcNow;
+                            int killed = await Task.Run(() => AccountManager.StopClaudeProcesses());
+                            string msg = string.Format("内核层拦截 Claude 公网直连 ({0})，已急停 {1} 个进程", targets, killed);
+                            AddLog("LEAK-BLOCK", msg);
+                            toast.Show(msg, "fail", 6000);
+                        }
+                    }
 
                     if (traffic.DirectLeakConns > 0)
                     {
@@ -655,7 +673,7 @@ namespace ClaudeGuardStudio
             killSwitchTimer.Start();
         }
 
-        private void UpdateLiveTrafficPanel(ClashController.ClaudeTrafficAudit traffic)
+        private void UpdateLiveTrafficPanel(ClashController.ClaudeTrafficAudit traffic, KernelFirewallGuard.OsKernelSocketAudit osSock)
         {
             if (traffic == null) return;
             // Record every newly observed Claude connection to data\logs\claude-traffic.log
@@ -671,10 +689,14 @@ namespace ClaudeGuardStudio
             }
 
             if (txtTrafficSummary == null || txtLiveTrafficBox == null) return;
-            txtTrafficSummary.Text = string.Format("活跃 {0} 条 · 美区代理 {1} · 规则拦截 {2} · 直连泄露 {3} · WFP 硬锁 {4}",
-                traffic.LiveConnections.Count, traffic.ProxiedConns, traffic.RejectedConns, traffic.DirectLeakConns,
+            int osTun = osSock != null ? osSock.FakeIpTunSockets : 0;
+            int osLoc = osSock != null ? osSock.LocalOrLanSockets : 0;
+            int osPub = osSock != null ? osSock.DirectPublicSockets : 0;
+            txtTrafficSummary.Text = string.Format("Mihomo 活跃 {0}（美区 {1} · 拦截 {2}）· OS内核套接字(TUN:{3} 本地:{4} 公网直连:{5}) · WFP硬锁 {6}",
+                traffic.LiveConnections.Count, traffic.ProxiedConns, traffic.RejectedConns,
+                osTun, osLoc, osPub,
                 KernelFirewallGuard.IsKernelLockActiveCached ? "ON" : "OFF");
-            txtTrafficSummary.Foreground = traffic.DirectLeakConns > 0 ? BrushOf("#D92D20") : BrushOf("#1B8A3D");
+            txtTrafficSummary.Foreground = (traffic.DirectLeakConns > 0 || osPub > 0) ? BrushOf("#D92D20") : BrushOf("#1B8A3D");
 
             if (traffic.LiveConnections.Count == 0)
             {

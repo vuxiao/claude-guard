@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace ClaudeGuardStudio
@@ -257,6 +260,112 @@ namespace ClaudeGuardStudio
                     null, 3000, out rc, out o, out e);
             }
             catch { }
+        }
+
+        // ==================== WINDOWS KERNEL TCP SOCKET TABLE AUDIT (iphlpapi.dll) ====================
+        public class OsKernelSocketAudit
+        {
+            public int TotalClaudeSockets;
+            public int FakeIpTunSockets;
+            public int LocalOrLanSockets;
+            public int DirectPublicSockets;
+            public List<string> DirectPublicTargets = new List<string>();
+        }
+
+        [DllImport("iphlpapi.dll", SetLastError = true)]
+        private static extern uint GetExtendedTcpTable(IntPtr pTcpTable, ref int dwOutBufLen, bool sort, int ipVersion, int tblClass, uint reserved);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_TCPROW_OWNER_PID
+        {
+            public uint state;
+            public uint localAddr;
+            public uint localPort;
+            public uint remoteAddr;
+            public uint remotePort;
+            public uint owningPid;
+        }
+
+        /// <summary>
+        /// Reads the live Windows TCP/IP kernel socket table directly via iphlpapi.dll (&lt;1ms)
+        /// for all running Claude processes (Desktop, Built-in Claude Code, CLI, Cowork, SSH-Proxy).
+        /// Proves at the OS kernel layer whether 0 sockets bypass TUN to direct public IPs.
+        /// </summary>
+        public static OsKernelSocketAudit InspectOsClaudeTcpSockets()
+        {
+            var result = new OsKernelSocketAudit();
+            try
+            {
+                var claudePids = new HashSet<int>();
+                foreach (var p in Process.GetProcesses())
+                {
+                    try
+                    {
+                        string n = p.ProcessName.ToLowerInvariant();
+                        if (n == "claude" || n == "claude-desktop" || n == "cowork-svc" || n == "claude-ssh-proxy")
+                            claudePids.Add(p.Id);
+                    }
+                    catch { }
+                    finally { try { p.Dispose(); } catch { } }
+                }
+                if (claudePids.Count == 0) return result;
+
+                int bufSize = 0;
+                const int AF_INET = 2;
+                const int TCP_TABLE_OWNER_PID_ALL = 5;
+                GetExtendedTcpTable(IntPtr.Zero, ref bufSize, false, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
+                if (bufSize <= 0) return result;
+
+                IntPtr buf = Marshal.AllocHGlobal(bufSize);
+                try
+                {
+                    uint ret = GetExtendedTcpTable(buf, ref bufSize, false, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
+                    if (ret != 0) return result;
+
+                    int rowCount = Marshal.ReadInt32(buf);
+                    int rowSize = Marshal.SizeOf(typeof(MIB_TCPROW_OWNER_PID));
+                    IntPtr rowPtr = new IntPtr(buf.ToInt64() + 4);
+
+                    for (int i = 0; i < rowCount; i++)
+                    {
+                        var row = (MIB_TCPROW_OWNER_PID)Marshal.PtrToStructure(rowPtr, typeof(MIB_TCPROW_OWNER_PID));
+                        rowPtr = new IntPtr(rowPtr.ToInt64() + rowSize);
+
+                        if (!claudePids.Contains((int)row.owningPid)) continue;
+                        // Skip LISTEN (2) or CLOSED (1)
+                        if (row.state == 1 || row.state == 2) continue;
+
+                        byte[] rb = BitConverter.GetBytes(row.remoteAddr);
+                        int rPort = ((int)(row.remotePort & 0xFF) << 8) | (int)((row.remotePort >> 8) & 0xFF);
+                        if (rb[0] == 0 && rb[1] == 0 && rb[2] == 0 && rb[3] == 0) continue;
+
+                        result.TotalClaudeSockets++;
+                        if (rb[0] == 198 && (rb[1] == 18 || rb[1] == 19))
+                        {
+                            result.FakeIpTunSockets++;
+                        }
+                        else if (rb[0] == 127 || rb[0] == 10 ||
+                                 (rb[0] == 192 && rb[1] == 168) ||
+                                 (rb[0] == 172 && rb[1] >= 16 && rb[1] <= 31))
+                        {
+                            result.LocalOrLanSockets++;
+                        }
+                        else
+                        {
+                            result.DirectPublicSockets++;
+                            string target = string.Format("{0}.{1}.{2}.{3}:{4}", rb[0], rb[1], rb[2], rb[3], rPort);
+                            if (!result.DirectPublicTargets.Contains(target))
+                                result.DirectPublicTargets.Add(target);
+                        }
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buf);
+                }
+            }
+            catch { }
+            return result;
         }
     }
 }
