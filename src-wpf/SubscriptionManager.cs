@@ -152,7 +152,7 @@ namespace ClaudeGuardStudio
                 if (string.IsNullOrEmpty(rawText))
                 {
                     // Safe fallback: only auto-fallback from direct -> proxy (never silently downgrade proxy -> direct!)
-                    if (!useProxy && SecurityHelpers.IsPortOpen("127.0.0.1", CoreManager.MixedPort, 200))
+                    if (!useProxy && SecurityHelpers.IsPortOpen("127.0.0.1", CoreManager.GetActiveProxyPort(), 200))
                     {
                         try
                         {
@@ -383,7 +383,7 @@ namespace ClaudeGuardStudio
             if (useProxy)
             {
                 handler.UseProxy = true;
-                handler.Proxy = new WebProxy("http://127.0.0.1:7897");
+                handler.Proxy = new WebProxy("http://127.0.0.1:" + CoreManager.GetActiveProxyPort());
             }
             else
             {

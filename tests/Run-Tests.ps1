@@ -132,6 +132,8 @@ Assert-Test "RuleEngine.BuildStandaloneConfig locks CORS and pins audit probes t
     $yaml = [ClaudeGuardStudio.RuleEngine]::BuildStandaloneConfig($proxies, $list, 'rule')
     if ($yaml -notmatch 'external-controller-cors:') { throw "Missing external-controller-cors" }
     if ($yaml -notmatch 'allow-private-network:\s*false') { throw "Missing allow-private-network: false" }
+    if ($yaml -notmatch 'mixed-port:\s*17897') { throw "Expected dedicated non-conflicting mixed-port 17897" }
+    if ($yaml -notmatch 'external-controller:\s*127\.0\.0\.1:19097') { throw "Expected dedicated external-controller 127.0.0.1:19097" }
     if ($yaml -notmatch 'DOMAIN-SUFFIX,ipinfo\.io,Claude 专属') { throw "Audit probe ipinfo.io not pinned to Claude 专属" }
 }
 

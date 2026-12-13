@@ -29,9 +29,21 @@ namespace ClaudeGuardStudio
         public static readonly string SecretFile = Path.Combine(AppRoot, "data", "core-secret.dat");
         public static readonly string CoreHashFile = Path.Combine(AppRoot, "data", "mihomo.sha256");
         public static readonly string MihomoLogFile = Path.Combine(AppRoot, "data", "logs", "mihomo.log");
-        public const string BuiltInEndpoint = "127.0.0.1:9097";
-        public const int MixedPort = 7897;
-        public const int ApiPort = 9097;
+        public const string BuiltInEndpoint = "127.0.0.1:19097";
+        public const int BuiltInMixedPort = 17897;
+        public const int BuiltInApiPort = 19097;
+        public const int ExternalMixedPort = 7897;
+        public const int MixedPort = BuiltInMixedPort; // Default built-in proxy port
+        public const int ApiPort = BuiltInApiPort;
+
+        private static bool stoppedClashVergeService = false;
+
+        public static int GetActiveProxyPort()
+        {
+            if (IsBuiltInCoreRunning()) return BuiltInMixedPort;
+            if (IsExternalClashRunning()) return ExternalMixedPort;
+            return BuiltInMixedPort;
+        }
 
         private static readonly object stateLock = new object();
         private static readonly SemaphoreSlim startLock = new SemaphoreSlim(1, 1);
@@ -305,11 +317,20 @@ namespace ClaudeGuardStudio
 
         private static HttpClientHandler BuildBootstrapHttpHandler()
         {
-            if (SecurityHelpers.IsPortOpen("127.0.0.1", MixedPort, 150))
+            int activePort = GetActiveProxyPort();
+            if (SecurityHelpers.IsPortOpen("127.0.0.1", activePort, 150))
             {
                 return new HttpClientHandler
                 {
-                    Proxy = new WebProxy("http://127.0.0.1:" + MixedPort),
+                    Proxy = new WebProxy("http://127.0.0.1:" + activePort),
+                    UseProxy = true
+                };
+            }
+            if (activePort != ExternalMixedPort && SecurityHelpers.IsPortOpen("127.0.0.1", ExternalMixedPort, 150))
+            {
+                return new HttpClientHandler
+                {
+                    Proxy = new WebProxy("http://127.0.0.1:" + ExternalMixedPort),
                     UseProxy = true
                 };
             }
@@ -430,6 +451,7 @@ namespace ClaudeGuardStudio
             }
             catch { }
         }
+
 
         private static void DisposeProcessQuietly(Process p)
         {
@@ -561,7 +583,7 @@ namespace ClaudeGuardStudio
                         if (!ready)
                         {
                             StopBuiltInVpn();
-                            return Tuple.Create(false, "内置 VPN 启动超时（端口 7897/9097 未就绪），详见 data\\logs\\mihomo.log");
+                            return Tuple.Create(false, string.Format("内置 VPN 启动超时（端口 {0}/{1} 未就绪），详见 data\\logs\\mihomo.log", MixedPort, ApiPort));
                         }
 
                         await Task.Delay(400).ConfigureAwait(false);
@@ -619,6 +641,7 @@ namespace ClaudeGuardStudio
             catch { }
         }
 
+
         private static async Task StopExternalClashVergeAsync()
         {
             try
@@ -631,7 +654,12 @@ namespace ClaudeGuardStudio
                 try
                 {
                     int rc; string o, e;
-                    SecurityHelpers.RunProcessCapture(SecurityHelpers.Sys32("sc.exe"), "stop clash_verge_service", null, 3000, out rc, out o, out e);
+                    if (SecurityHelpers.RunProcessCapture(SecurityHelpers.Sys32("sc.exe"), "query clash_verge_service", null, 2500, out rc, out o, out e) &&
+                        o.IndexOf("RUNNING", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        SecurityHelpers.RunProcessCapture(SecurityHelpers.Sys32("sc.exe"), "stop clash_verge_service", null, 3000, out rc, out o, out e);
+                        stoppedClashVergeService = true;
+                    }
                 }
                 catch { }
                 await Task.Delay(700).ConfigureAwait(false);
@@ -645,6 +673,35 @@ namespace ClaudeGuardStudio
             catch { }
         }
 
+
+
+        public static bool RestoreExternalClashServiceIfStopped()
+        {
+            if (!stoppedClashVergeService) return false;
+            try
+            {
+                int rc; string o, e;
+                SecurityHelpers.RunProcessCapture(SecurityHelpers.Sys32("sc.exe"), "start clash_verge_service", null, 3500, out rc, out o, out e);
+                stoppedClashVergeService = false;
+                return rc == 0;
+            }
+            catch { return false; }
+        }
+
+        public static void CleanupTemporaryFiles()
+        {
+            try
+            {
+                if (Directory.Exists(CoreDir))
+                {
+                    foreach (var f in Directory.GetFiles(CoreDir, "validate-*.yaml"))
+                        try { File.Delete(f); } catch { }
+                    foreach (var f in Directory.GetFiles(CoreDir, "*.tmp"))
+                        try { File.Delete(f); } catch { }
+                }
+            }
+            catch { }
+        }
         public static void StartTrafficMonitor(Action<long, long> onSpeed)
         {
             CancellationTokenSource localCts;
@@ -733,6 +790,7 @@ namespace ClaudeGuardStudio
             }
             catch { }
         }
+
 
         public static string FormatSpeed(long bytesPerSec)
         {

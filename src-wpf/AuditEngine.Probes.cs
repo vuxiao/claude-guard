@@ -20,11 +20,23 @@ namespace ClaudeGuardStudio
 {
     public static partial class AuditEngine
     {
-        private static readonly HttpClient SharedProxyHttp = BuildSharedHttp(true, true);
-        private static readonly HttpClient SharedProxyNoRedirectHttp = BuildSharedHttp(true, false);
-        private static readonly HttpClient SharedDirectHttp = BuildSharedHttp(false, true);
+        private static readonly HttpClient BuiltInProxyHttp = BuildSharedHttp(true, true, CoreManager.BuiltInMixedPort);
+        private static readonly HttpClient BuiltInProxyNoRedirectHttp = BuildSharedHttp(true, false, CoreManager.BuiltInMixedPort);
+        private static readonly HttpClient ExternalProxyHttp = BuildSharedHttp(true, true, CoreManager.ExternalMixedPort);
+        private static readonly HttpClient ExternalProxyNoRedirectHttp = BuildSharedHttp(true, false, CoreManager.ExternalMixedPort);
+        private static readonly HttpClient SharedDirectHttp = BuildSharedHttp(false, true, 0);
 
-        private static HttpClient BuildSharedHttp(bool useProxy, bool allowRedirect)
+        private static HttpClient SharedProxyHttp
+        {
+            get { return CoreManager.GetActiveProxyPort() == CoreManager.BuiltInMixedPort ? BuiltInProxyHttp : ExternalProxyHttp; }
+        }
+
+        private static HttpClient SharedProxyNoRedirectHttp
+        {
+            get { return CoreManager.GetActiveProxyPort() == CoreManager.BuiltInMixedPort ? BuiltInProxyNoRedirectHttp : ExternalProxyNoRedirectHttp; }
+        }
+
+        private static HttpClient BuildSharedHttp(bool useProxy, bool allowRedirect, int port)
         {
             var handler = new HttpClientHandler
             {
@@ -33,7 +45,7 @@ namespace ClaudeGuardStudio
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
             };
             if (useProxy)
-                handler.Proxy = new WebProxy("http://" + ProxyHost + ":" + ProxyPort);
+                handler.Proxy = new WebProxy("http://" + ProxyHost + ":" + port);
             var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
             http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "ClaudeGuard/3.0");
             return http;
@@ -70,12 +82,12 @@ namespace ClaudeGuardStudio
                 if (builtIn && portUp)
                 {
                     res.Level = CheckLevel.Ok;
-                    res.Detail = "内置独立 Mihomo VPN 运行中 · 端口 7897 正常";
+                    res.Detail = string.Format("内置独立 Mihomo VPN 运行中 · 专属端口 {0} 正常（不与 Clash 冲突）", ProxyPort);
                 }
                 else if (extUp && portUp)
                 {
                     res.Level = CheckLevel.Ok;
-                    res.Detail = "外部 Clash Verge 运行中 · 端口 7897 正常";
+                    res.Detail = string.Format("外部 Clash Verge 运行中 · 端口 {0} 正常", ProxyPort);
                 }
                 else if (portUp)
                 {

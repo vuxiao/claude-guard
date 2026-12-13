@@ -289,15 +289,15 @@ namespace ClaudeGuardStudio
             if (string.IsNullOrEmpty(routingMode)) routingMode = "rule";
             var sb = new StringBuilder();
 
-            // 1. Core + Zero-Leak TUN + Sniffer + Zero-Leak DNS
-            sb.AppendLine("mixed-port: 7897");
+            // 1. Core + Zero-Leak TUN + Sniffer + Zero-Leak DNS (dedicated 17897/19097 ports — zero conflict with Clash Verge)
+            sb.AppendLine("mixed-port: " + CoreManager.BuiltInMixedPort);
             sb.AppendLine("allow-lan: false");
             sb.AppendLine("mode: " + routingMode);
             sb.AppendLine("log-level: warning");
             sb.AppendLine("ipv6: false");
             sb.AppendLine("unified-delay: true");
             sb.AppendLine("tcp-concurrent: true");
-            sb.AppendLine("external-controller: 127.0.0.1:9097");
+            sb.AppendLine("external-controller: " + CoreManager.BuiltInEndpoint);
             sb.AppendLine("secret: " + YamlQuote(CoreManager.GetBuiltInSecret()));
             sb.AppendLine("external-controller-cors:");
             sb.AppendLine("  allow-origins: []");

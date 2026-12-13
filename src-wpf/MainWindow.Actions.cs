@@ -865,21 +865,34 @@ namespace ClaudeGuardStudio
             try { if (clockTimer != null) clockTimer.Stop(); } catch { }
             try { if (killSwitchTimer != null) killSwitchTimer.Stop(); } catch { }
             try { if (scoreAnimTimer != null) scoreAnimTimer.Stop(); } catch { }
+
             CoreManager.StopBuiltInVpn();
-            // Clean up dangling local proxy env vars if we set them so CLI tools don't break after exit (fixes X2)
+            CoreManager.CleanupTemporaryFiles();
+            CoreManager.RestoreExternalClashServiceIfStopped();
+
+            // Clean up any dangling local proxy env vars we set so CLI tools never break after exit
             try
             {
                 string hp = Environment.GetEnvironmentVariable("HTTP_PROXY", EnvironmentVariableTarget.User);
-                if (!string.IsNullOrEmpty(hp) && hp.IndexOf("127.0.0.1:" + CoreManager.MixedPort, StringComparison.OrdinalIgnoreCase) >= 0)
+                if (!string.IsNullOrEmpty(hp) &&
+                    (hp.IndexOf("127.0.0.1:" + CoreManager.BuiltInMixedPort, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     hp.IndexOf("127.0.0.1:" + CoreManager.ExternalMixedPort, StringComparison.OrdinalIgnoreCase) >= 0))
                 {
                     Environment.SetEnvironmentVariable("HTTP_PROXY", null, EnvironmentVariableTarget.User);
                     Environment.SetEnvironmentVariable("HTTPS_PROXY", null, EnvironmentVariableTarget.User);
                 }
             }
             catch { }
+
             if (trayIcon != null)
             {
-                try { trayIcon.Visible = false; trayIcon.Dispose(); } catch { }
+                try
+                {
+                    trayIcon.Visible = false;
+                    if (trayIcon.Icon != null) trayIcon.Icon.Dispose();
+                    trayIcon.Dispose();
+                }
+                catch { }
                 trayIcon = null;
             }
             Application.Current.Shutdown();

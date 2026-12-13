@@ -734,8 +734,9 @@ namespace ClaudeGuardStudio
             EnsureWebProfileSeeded(profileDir, slot);
 
             string urlArg = string.IsNullOrWhiteSpace(startUrl) ? "" : (" \"" + startUrl + "\"");
+            int port = CoreManager.GetActiveProxyPort();
             string args = string.Format("--user-data-dir=\"{0}\" --lang=en-US --accept-lang=en-US,en --proxy-server=\"socks5://127.0.0.1:{1}\" --host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE 127.0.0.1\" --force-webrtc-ip-handling-policy=disable_non_proxied_udp --disable-quic --no-first-run --no-default-browser-check{2}",
-                profileDir, CoreManager.MixedPort, urlArg);
+                profileDir, port, urlArg);
             var envSet = new Dictionary<string, string> { { "TZ", "America/Los_Angeles" } };
             SecurityHelpers.LaunchUnelevated(chrome, args, GetWebBaseDir(), envSet, null);
         }
@@ -743,8 +744,9 @@ namespace ClaudeGuardStudio
         public static void LaunchUsClaudeCliTerminal()
         {
             string workDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            int port = CoreManager.GetActiveProxyPort();
             string args = string.Format("-NoExit -Command \"$env:HTTP_PROXY='http://127.0.0.1:{0}'; $env:HTTPS_PROXY='http://127.0.0.1:{0}'; $env:ALL_PROXY='socks5://127.0.0.1:{0}'; $env:NO_PROXY='localhost,127.0.0.1'; $env:TZ='America/Los_Angeles'; $env:LANG='en_US.UTF-8'; Write-Host '[Claude Code 美西隔离终端已就绪 | {0} 代理锁定]' -ForegroundColor Green; Write-Host '输入 claude 即可启动' -ForegroundColor Cyan\"",
-                CoreManager.MixedPort);
+                port);
             SecurityHelpers.LaunchUnelevated(SecurityHelpers.PowerShellExe, args, workDir, null, null);
         }
     }

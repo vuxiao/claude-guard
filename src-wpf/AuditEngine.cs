@@ -73,7 +73,7 @@ namespace ClaudeGuardStudio
     public static partial class AuditEngine
     {
         public const string ProxyHost = "127.0.0.1";
-        public const int ProxyPort = 7897;
+        public static int ProxyPort { get { return CoreManager.GetActiveProxyPort(); } }
         public const string TargetCountry = "US";
         public const string TargetTimeZone = "Pacific Standard Time";
         public const string TargetCulture = "en-US";

@@ -223,8 +223,9 @@ namespace ClaudeGuardStudio
                 {
                     try
                     {
-                        Environment.SetEnvironmentVariable("HTTP_PROXY", "http://127.0.0.1:" + CoreManager.MixedPort, EnvironmentVariableTarget.User);
-                        Environment.SetEnvironmentVariable("HTTPS_PROXY", "http://127.0.0.1:" + CoreManager.MixedPort, EnvironmentVariableTarget.User);
+                        int activePort = CoreManager.GetActiveProxyPort();
+                        Environment.SetEnvironmentVariable("HTTP_PROXY", "http://127.0.0.1:" + activePort, EnvironmentVariableTarget.User);
+                        Environment.SetEnvironmentVariable("HTTPS_PROXY", "http://127.0.0.1:" + activePort, EnvironmentVariableTarget.User);
                         Environment.SetEnvironmentVariable("NO_PROXY", "localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8", EnvironmentVariableTarget.User);
                         Environment.SetEnvironmentVariable("TZ", "America/Los_Angeles", EnvironmentVariableTarget.User);
                         log.AppendLine("✓ 已同步全局终端代理与美西 TZ");
@@ -254,7 +255,10 @@ namespace ClaudeGuardStudio
                 if (killed > 0) log.AppendLine("✓ 已先安全关闭 " + killed + " 个 Claude 桌面进程防止切回直连暴露");
 
                 CoreManager.StopBuiltInVpn();
+                CoreManager.CleanupTemporaryFiles();
                 log.AppendLine("✓ 已断开内置美国 VPN 并回收 ClaudeGuardTUN 网卡");
+                if (CoreManager.RestoreExternalClashServiceIfStopped())
+                    log.AppendLine("✓ 已自动恢复外部 Clash Verge 服务（可随时正常打开）");
 
                 // Load pre-takeover snapshot if available
                 Dictionary<string, object> snap = null;
