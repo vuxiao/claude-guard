@@ -1,0 +1,795 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+namespace ClaudeGuardStudio
+{
+    public class SubscriptionItem
+    {
+        public string Id;
+        public string Name;
+        public string Url;         // empty for local/builtin
+        public string FilePath;    // Local path under data/subs/<id>.yaml (contains raw proxies: block)
+        public string Format;      // Clash-YAML / Base64-URI / Local-YAML / BuiltIn
+        public int NodeCount;
+        public int UsNodeCount;
+        public long UsedBytes;
+        public long TotalBytes;
+        public string ExpireDate;
+        public string UpdatedAt;
+        public bool IsActive;
+    }
+
+    public static class SubscriptionManager
+    {
+        public static readonly string SubsDir = Path.Combine(CoreManager.AppRoot, "data", "subs");
+        public static readonly string IndexFile = Path.Combine(CoreManager.AppRoot, "data", "subscriptions.json");
+
+        public static void EnsureInitialized()
+        {
+            Directory.CreateDirectory(SubsDir);
+            var list = LoadAll();
+            if (list.Count == 0 && File.Exists(CoreManager.CoreConfig))
+            {
+                try
+                {
+                    string raw = File.ReadAllText(CoreManager.CoreConfig, Encoding.UTF8);
+                    string proxiesBlock;
+                    List<string> names;
+                    if (ExtractClashProxiesBlock(raw, out proxiesBlock, out names) && names.Count > 0)
+                    {
+                        string id = "builtin-default";
+                        string subFile = Path.Combine(SubsDir, id + ".yaml");
+                        File.WriteAllText(subFile, proxiesBlock, new UTF8Encoding(false));
+
+                        var item = new SubscriptionItem
+                        {
+                            Id = id,
+                            Name = "本地内置节点配置",
+                            Url = "",
+                            FilePath = subFile,
+                            Format = "BuiltIn",
+                            NodeCount = names.Count,
+                            UsNodeCount = names.Count(RuleEngine.IsUsNodeName),
+                            UpdatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+                            IsActive = true
+                        };
+                        list.Add(item);
+                        SaveAll(list);
+                        // Rebuild active config using our unified standalone RuleEngine
+                        string err;
+                        ApplySubscriptionToCore(item, "rule", out err);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        public static List<SubscriptionItem> LoadAll()
+        {
+            var list = new List<SubscriptionItem>();
+            try
+            {
+                if (File.Exists(IndexFile))
+                {
+                    var jss = new JavaScriptSerializer();
+                    var loaded = jss.Deserialize<List<SubscriptionItem>>(File.ReadAllText(IndexFile, Encoding.UTF8));
+                    if (loaded != null) list = loaded;
+                }
+            }
+            catch
+            {
+                SecurityHelpers.BackupCorruptFile(IndexFile);
+            }
+            return list;
+        }
+
+        public static void SaveAll(List<SubscriptionItem> list)
+        {
+            var jss = new JavaScriptSerializer();
+            SecurityHelpers.AtomicWriteAllText(IndexFile, jss.Serialize(list));
+        }
+
+        public static SubscriptionItem GetActiveSubscription()
+        {
+            var list = LoadAll();
+            return list.FirstOrDefault(x => x.IsActive) ?? list.FirstOrDefault();
+        }
+
+        public static async Task<Tuple<bool, string, SubscriptionItem>> AddOrUpdateSubscriptionAsync(
+            string name, string urlOrContent, bool useProxy, string existingId = null)
+        {
+            Directory.CreateDirectory(SubsDir);
+            string rawText = "";
+            string userInfoHeader = "";
+            string trimmed = (urlOrContent ?? "").Trim();
+
+            if (string.IsNullOrEmpty(trimmed))
+                return Tuple.Create<bool, string, SubscriptionItem>(false, "请输入订阅链接或粘贴节点内容", null);
+
+            bool isUrl = trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                         trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
+            if (isUrl)
+            {
+                string firstErr = "";
+                try
+                {
+                    var dl = await DownloadSubscriptionAsync(trimmed, useProxy);
+                    rawText = dl.Item1;
+                    userInfoHeader = dl.Item2;
+                }
+                catch (Exception ex)
+                {
+                    firstErr = ex.Message;
+                }
+
+                if (string.IsNullOrEmpty(rawText))
+                {
+                    // Safe fallback: only auto-fallback from direct -> proxy (never silently downgrade proxy -> direct!)
+                    if (!useProxy && SecurityHelpers.IsPortOpen("127.0.0.1", CoreManager.MixedPort, 200))
+                    {
+                        try
+                        {
+                            var dl2 = await DownloadSubscriptionAsync(trimmed, true);
+                            rawText = dl2.Item1;
+                            userInfoHeader = dl2.Item2;
+                        }
+                        catch
+                        {
+                            return Tuple.Create<bool, string, SubscriptionItem>(false, "下载订阅失败：" + firstErr, null);
+                        }
+                    }
+                    else
+                    {
+                        string hint = useProxy ? "（已禁止自动降级为直连以防泄露，如需直连请取消勾选代理后重试）" : "";
+                        return Tuple.Create<bool, string, SubscriptionItem>(false, "下载订阅失败：" + firstErr + hint, null);
+                    }
+                }
+            }
+            else
+            {
+                rawText = trimmed;
+            }
+
+            string proxiesBlock;
+            List<string> proxyNames;
+            string format;
+            string parseErr;
+            if (!ParseAnySubscription(rawText, out proxiesBlock, out proxyNames, out format, out parseErr))
+            {
+                return Tuple.Create<bool, string, SubscriptionItem>(false, "解析订阅失败：" + parseErr, null);
+            }
+
+            // Validate generated config via mihomo.exe -t before accepting!
+            string testCfg = RuleEngine.BuildStandaloneConfig(proxiesBlock, proxyNames, "rule");
+            string testErr;
+            if (!ValidateConfigWithMihomo(testCfg, out testErr))
+            {
+                return Tuple.Create<bool, string, SubscriptionItem>(false, "Mihomo 内核校验未通过：\n" + testErr, null);
+            }
+
+            var list = LoadAll();
+            SubscriptionItem item = null;
+            if (!string.IsNullOrEmpty(existingId))
+                item = list.FirstOrDefault(x => x.Id == existingId);
+
+            if (item == null)
+            {
+                string id = "sub-" + DateTime.Now.ToString("yyyyMMddHHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 4);
+                item = new SubscriptionItem
+                {
+                    Id = id,
+                    Name = string.IsNullOrWhiteSpace(name) ? ("订阅 " + (list.Count + 1)) : name.Trim(),
+                    Url = isUrl ? trimmed : "",
+                    FilePath = Path.Combine(SubsDir, id + ".yaml"),
+                    IsActive = false
+                };
+                list.Add(item);
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(name)) item.Name = name.Trim();
+                if (isUrl) item.Url = trimmed;
+            }
+
+            item.Format = format;
+            item.NodeCount = proxyNames.Count;
+            item.UsNodeCount = proxyNames.Count(RuleEngine.IsUsNodeName);
+            item.UpdatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+            ParseSubscriptionUserInfo(userInfoHeader, item);
+
+            SecurityHelpers.AtomicWriteAllText(item.FilePath, proxiesBlock);
+            SaveAll(list);
+
+            return Tuple.Create(true, string.Format("成功解析 {0} 个节点（其中美国节点 {1} 个，格式：{2}）",
+                item.NodeCount, item.UsNodeCount, item.Format), item);
+        }
+
+        public static Tuple<bool, string, SubscriptionItem> ImportLocalYaml(string name, string localYamlPath)
+        {
+            if (!File.Exists(localYamlPath))
+                return Tuple.Create<bool, string, SubscriptionItem>(false, "文件不存在", null);
+
+            string rawText = File.ReadAllText(localYamlPath, Encoding.UTF8);
+            string proxiesBlock;
+            List<string> proxyNames;
+            string format;
+            string parseErr;
+            if (!ParseAnySubscription(rawText, out proxiesBlock, out proxyNames, out format, out parseErr))
+                return Tuple.Create<bool, string, SubscriptionItem>(false, "解析 YAML 失败：" + parseErr, null);
+
+            string testCfg = RuleEngine.BuildStandaloneConfig(proxiesBlock, proxyNames, "rule");
+            string testErr;
+            if (!ValidateConfigWithMihomo(testCfg, out testErr))
+                return Tuple.Create<bool, string, SubscriptionItem>(false, "Mihomo 校验失败：\n" + testErr, null);
+
+            Directory.CreateDirectory(SubsDir);
+            var list = LoadAll();
+            string id = "local-" + DateTime.Now.ToString("yyyyMMddHHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 4);
+            var item = new SubscriptionItem
+            {
+                Id = id,
+                Name = string.IsNullOrWhiteSpace(name) ? Path.GetFileNameWithoutExtension(localYamlPath) : name.Trim(),
+                Url = "",
+                FilePath = Path.Combine(SubsDir, id + ".yaml"),
+                Format = "Local-YAML",
+                NodeCount = proxyNames.Count,
+                UsNodeCount = proxyNames.Count(RuleEngine.IsUsNodeName),
+                UpdatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+                IsActive = false
+            };
+            File.WriteAllText(item.FilePath, proxiesBlock, new UTF8Encoding(false));
+            list.Add(item);
+            SaveAll(list);
+
+            return Tuple.Create(true, string.Format("导入成功：{0} 个节点（美国 {1} 个）", item.NodeCount, item.UsNodeCount), item);
+        }
+
+        public static bool ApplySubscriptionToCore(SubscriptionItem sub, string routingMode, out string error)
+        {
+            error = "";
+            if (sub == null || !File.Exists(sub.FilePath))
+            {
+                error = "订阅数据文件不存在";
+                return false;
+            }
+
+            string proxiesBlock = File.ReadAllText(sub.FilePath, Encoding.UTF8);
+            string cleanBlock;
+            List<string> names;
+            if (!ExtractClashProxiesBlock(proxiesBlock, out cleanBlock, out names) || names.Count == 0)
+            {
+                error = "订阅文件中未包含有效节点";
+                return false;
+            }
+
+            string finalYaml = RuleEngine.BuildStandaloneConfig(cleanBlock, names, routingMode);
+            if (!ValidateConfigWithMihomo(finalYaml, out error))
+                return false;
+
+            SecurityHelpers.AtomicWriteAllText(CoreManager.CoreConfig, finalYaml);
+
+            var list = LoadAll();
+            foreach (var it in list) it.IsActive = (it.Id == sub.Id);
+            SaveAll(list);
+            return true;
+        }
+
+        public static bool RebuildActiveCoreConfig(string routingMode, out string error)
+        {
+            var active = GetActiveSubscription();
+            if (active == null)
+            {
+                error = "当前没有激活的订阅";
+                return false;
+            }
+            return ApplySubscriptionToCore(active, routingMode, out error);
+        }
+
+        public static bool DeleteSubscription(string id, out string err)
+        {
+            err = "";
+            var list = LoadAll();
+            var target = list.FirstOrDefault(x => x.Id == id);
+            if (target == null) { err = "未找到该订阅"; return false; }
+            if (target.IsActive && list.Count > 1) { err = "请先切换到其他订阅再删除当前激活项"; return false; }
+
+            list.Remove(target);
+            try { if (File.Exists(target.FilePath)) File.Delete(target.FilePath); } catch { }
+            SaveAll(list);
+            return true;
+        }
+
+        public static bool ValidateConfigWithMihomo(string yamlText, out string error)
+        {
+            error = "";
+            if (!File.Exists(CoreManager.CoreExe)) return true;
+            string tmp = Path.Combine(CoreManager.CoreDir, "validate-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".yaml");
+            try
+            {
+                File.WriteAllText(tmp, yamlText, new UTF8Encoding(false));
+                int exitCode;
+                string stdout, stderr;
+                bool ok = SecurityHelpers.RunProcessCapture(
+                    CoreManager.CoreExe,
+                    string.Format("-d \"{0}\" -t -f \"{1}\"", CoreManager.CoreDir, tmp),
+                    CoreManager.CoreDir,
+                    10000,
+                    out exitCode, out stdout, out stderr);
+                if (!ok)
+                {
+                    error = (stderr + "\n" + stdout).Trim();
+                    if (error.Length > 300) error = error.Substring(0, 300);
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
+        }
+
+        private static async Task<Tuple<string, string>> DownloadSubscriptionAsync(string url, bool useProxy)
+        {
+            var handler = new HttpClientHandler
+            {
+                AllowAutoRedirect = true,
+                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+            };
+            if (useProxy)
+            {
+                handler.UseProxy = true;
+                handler.Proxy = new WebProxy("http://127.0.0.1:7897");
+            }
+            else
+            {
+                handler.UseProxy = false;
+            }
+
+            using (var http = new HttpClient(handler))
+            {
+                http.Timeout = TimeSpan.FromSeconds(18);
+                http.DefaultRequestHeaders.Add("User-Agent", "clash-verge/v2.2.0 mihomo/1.19.33");
+                using (var resp = await http.GetAsync(url))
+                {
+                    resp.EnsureSuccessStatusCode();
+                    string body = await resp.Content.ReadAsStringAsync();
+                    string ui = "";
+                    IEnumerable<string> vals;
+                    if (resp.Headers.TryGetValues("subscription-userinfo", out vals))
+                        ui = vals.FirstOrDefault() ?? "";
+                    return Tuple.Create(body, ui);
+                }
+            }
+        }
+
+        private static void ParseSubscriptionUserInfo(string header, SubscriptionItem item)
+        {
+            if (string.IsNullOrEmpty(header)) return;
+            long upload = 0, download = 0, total = 0, expire = 0;
+            foreach (var part in header.Split(';'))
+            {
+                var kv = part.Trim().Split('=');
+                if (kv.Length != 2) continue;
+                long v;
+                if (!long.TryParse(kv[1].Trim(), out v)) continue;
+                string k = kv[0].Trim().ToLowerInvariant();
+                if (k == "upload") upload = v;
+                else if (k == "download") download = v;
+                else if (k == "total") total = v;
+                else if (k == "expire") expire = v;
+            }
+            if (total > 0)
+            {
+                item.UsedBytes = upload + download;
+                item.TotalBytes = total;
+            }
+            if (expire > 0)
+            {
+                var dt = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(expire).ToLocalTime();
+                item.ExpireDate = dt.ToString("yyyy-MM-dd");
+            }
+        }
+
+        // ==================== UNIVERSAL SUBSCRIPTION PARSER ====================
+        public static bool ParseAnySubscription(
+            string raw, out string proxiesBlock, out List<string> names, out string format, out string error)
+        {
+            proxiesBlock = "";
+            names = new List<string>();
+            format = "";
+            error = "";
+            if (string.IsNullOrWhiteSpace(raw)) { error = "内容为空"; return false; }
+
+            // 1. Try Clash / Mihomo YAML directly
+            if (Regex.IsMatch(raw, @"(?m)^proxies\s*:"))
+            {
+                if (ExtractClashProxiesBlock(raw, out proxiesBlock, out names) && names.Count > 0)
+                {
+                    format = "Clash-YAML";
+                    return true;
+                }
+            }
+
+            // 2. Try Base64 decode -> URI list or Clash YAML
+            string decoded = TryDecodeBase64(raw.Trim());
+            if (!string.IsNullOrEmpty(decoded))
+            {
+                if (Regex.IsMatch(decoded, @"(?m)^proxies\s*:"))
+                {
+                    if (ExtractClashProxiesBlock(decoded, out proxiesBlock, out names) && names.Count > 0)
+                    {
+                        format = "Clash-YAML (B64)";
+                        return true;
+                    }
+                }
+                if (ConvertUriLinesToClashProxies(decoded, out proxiesBlock, out names) && names.Count > 0)
+                {
+                    format = "Base64-URI";
+                    return true;
+                }
+            }
+
+            // 3. Try plain URI share links (vless://, vmess://, trojan://, ss://, hysteria2://, hy2://)
+            if (ConvertUriLinesToClashProxies(raw, out proxiesBlock, out names) && names.Count > 0)
+            {
+                format = "Share-URI";
+                return true;
+            }
+
+            error = "无法识别该订阅格式（支持 Clash/Mihomo YAML、Base64 订阅与 vless/vmess/trojan/ss/hy2 分享链接）";
+            return false;
+        }
+
+        public static bool ExtractClashProxiesBlock(string yaml, out string block, out List<string> names)
+        {
+            block = "";
+            names = new List<string>();
+            var lines = yaml.Replace("\r\n", "\n").Split('\n');
+            var outLines = new List<string>();
+            bool inProxies = false;
+
+            foreach (var line in lines)
+            {
+                if (!inProxies)
+                {
+                    if (Regex.IsMatch(line, @"^proxies\s*:"))
+                    {
+                        inProxies = true;
+                        outLines.Add("proxies:");
+                    }
+                    continue;
+                }
+
+                // Exit proxies: when hitting another top-level YAML key (no leading whitespace, not comment, not list item)
+                if (Regex.IsMatch(line, @"^[A-Za-z0-9_-]+\s*:"))
+                    break;
+
+                outLines.Add(line);
+
+                // Extract proxy name (both block style `- name: ...` and flow style `- { name: ..., ... }`)
+                var mFlow = Regex.Match(line, @"^\s*-\s*\{.*?\bname\s*:\s*(""[^""]+""|'[^']+'|[^,\}]+)");
+                if (mFlow.Success)
+                {
+                    string n = UnquoteYamlScalar(mFlow.Groups[1].Value.Trim());
+                    if (!string.IsNullOrEmpty(n)) names.Add(n);
+                    continue;
+                }
+                var mBlk = Regex.Match(line, @"^\s*(?:-\s+)?name\s*:\s*(.+)$");
+                if (mBlk.Success)
+                {
+                    string n = UnquoteYamlScalar(mBlk.Groups[1].Value.Trim());
+                    if (!string.IsNullOrEmpty(n)) names.Add(n);
+                }
+            }
+
+            // Deduplicate preserving order
+            names = names.Distinct().ToList();
+            block = string.Join("\r\n", outLines);
+            return names.Count > 0;
+        }
+
+        private static string UnquoteYamlScalar(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            if (s.Length >= 2 && s[0] == '"' && s[s.Length - 1] == '"')
+            {
+                s = s.Substring(1, s.Length - 2);
+                s = Regex.Replace(s, @"\\U([0-9A-Fa-f]{8})", m => char.ConvertFromUtf32(Convert.ToInt32(m.Groups[1].Value, 16)));
+                s = Regex.Replace(s, @"\\u([0-9A-Fa-f]{4})", m => ((char)Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
+                s = s.Replace("\\\"", "\"").Replace("\\\\", "\\");
+            }
+            else if (s.Length >= 2 && s[0] == '\'' && s[s.Length - 1] == '\'')
+            {
+                s = s.Substring(1, s.Length - 2).Replace("''", "'");
+            }
+            return s.Trim();
+        }
+
+        private static string TryDecodeBase64(string s)
+        {
+            try
+            {
+                string clean = Regex.Replace(s, @"\s+", "");
+                if (clean.Length < 16 || clean.Contains("://")) return "";
+                clean = clean.Replace('-', '+').Replace('_', '/');
+                int mod = clean.Length % 4;
+                if (mod > 0) clean += new string('=', 4 - mod);
+                byte[] bytes = Convert.FromBase64String(clean);
+                string txt = Encoding.UTF8.GetString(bytes);
+                if (txt.Contains("://") || txt.Contains("proxies:")) return txt;
+            }
+            catch { }
+            return "";
+        }
+
+        private static bool ConvertUriLinesToClashProxies(string text, out string block, out List<string> names)
+        {
+            block = "";
+            names = new List<string>();
+            var sb = new StringBuilder();
+            sb.AppendLine("proxies:");
+            var usedNames = new HashSet<string>();
+
+            foreach (var rawLine in text.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string line = rawLine.Trim();
+                if (string.IsNullOrEmpty(line)) continue;
+                string yamlItem = null;
+                string nodeName = null;
+
+                try
+                {
+                    if (line.StartsWith("vless://", StringComparison.OrdinalIgnoreCase))
+                        yamlItem = ParseVlessUri(line, out nodeName);
+                    else if (line.StartsWith("vmess://", StringComparison.OrdinalIgnoreCase))
+                        yamlItem = ParseVmessUri(line, out nodeName);
+                    else if (line.StartsWith("trojan://", StringComparison.OrdinalIgnoreCase))
+                        yamlItem = ParseTrojanUri(line, out nodeName);
+                    else if (line.StartsWith("ss://", StringComparison.OrdinalIgnoreCase))
+                        yamlItem = ParseSsUri(line, out nodeName);
+                    else if (line.StartsWith("hysteria2://", StringComparison.OrdinalIgnoreCase) ||
+                             line.StartsWith("hy2://", StringComparison.OrdinalIgnoreCase))
+                        yamlItem = ParseHy2Uri(line, out nodeName);
+                }
+                catch { }
+
+                if (!string.IsNullOrEmpty(yamlItem) && !string.IsNullOrEmpty(nodeName))
+                {
+                    string unique = nodeName;
+                    int idx = 2;
+                    while (usedNames.Contains(unique)) { unique = nodeName + " #" + idx; idx++; }
+                    if (unique != nodeName)
+                        yamlItem = yamlItem.Replace("  - name: " + RuleEngine.YamlQuote(nodeName), "  - name: " + RuleEngine.YamlQuote(unique));
+                    usedNames.Add(unique);
+                    names.Add(unique);
+                    sb.AppendLine(yamlItem);
+                }
+            }
+
+            block = sb.ToString();
+            return names.Count > 0;
+        }
+
+        private static Dictionary<string, string> ParseQuery(string q)
+        {
+            var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(q)) return d;
+            if (q.StartsWith("?")) q = q.Substring(1);
+            foreach (var pair in q.Split('&'))
+            {
+                int i = pair.IndexOf('=');
+                if (i <= 0) continue;
+                string k = Uri.UnescapeDataString(pair.Substring(0, i));
+                string v = Uri.UnescapeDataString(pair.Substring(i + 1));
+                d[k] = v;
+            }
+            return d;
+        }
+
+        private static string ParseVlessUri(string uriStr, out string name)
+        {
+            var u = new Uri(uriStr);
+            var q = ParseQuery(u.Query);
+            name = string.IsNullOrEmpty(u.Fragment) ? ("VLESS-" + u.Host) : Uri.UnescapeDataString(u.Fragment.TrimStart('#'));
+            string uuid = Uri.UnescapeDataString(u.UserInfo);
+            string sec = q.ContainsKey("security") ? q["security"] : "";
+            string net = q.ContainsKey("type") ? q["type"] : "tcp";
+            string sni = q.ContainsKey("sni") ? q["sni"] : "";
+            string fp = q.ContainsKey("fp") ? q["fp"] : "chrome";
+            string flow = q.ContainsKey("flow") ? q["flow"] : "";
+
+            var sb = new StringBuilder();
+            sb.AppendLine("  - name: " + RuleEngine.YamlQuote(name));
+            sb.AppendLine("    type: vless");
+            sb.AppendLine("    server: " + RuleEngine.YamlQuote(u.Host));
+            sb.AppendLine("    port: " + u.Port);
+            sb.AppendLine("    uuid: " + RuleEngine.YamlQuote(uuid));
+            sb.AppendLine("    udp: true");
+            sb.AppendLine("    network: " + RuleEngine.YamlQuote(net));
+            if (!string.IsNullOrEmpty(flow)) sb.AppendLine("    flow: " + RuleEngine.YamlQuote(flow));
+            if (sec == "tls" || sec == "reality")
+            {
+                sb.AppendLine("    tls: true");
+                if (!string.IsNullOrEmpty(sni)) sb.AppendLine("    servername: " + RuleEngine.YamlQuote(sni));
+                if (!string.IsNullOrEmpty(fp)) sb.AppendLine("    client-fingerprint: " + RuleEngine.YamlQuote(fp));
+                if (sec == "reality" && q.ContainsKey("pbk"))
+                {
+                    sb.AppendLine("    reality-opts:");
+                    sb.AppendLine("      public-key: " + RuleEngine.YamlQuote(q["pbk"]));
+                    if (q.ContainsKey("sid")) sb.AppendLine("      short-id: " + RuleEngine.YamlQuote(q["sid"]));
+                }
+            }
+            if (net == "ws")
+            {
+                sb.AppendLine("    ws-opts:");
+                sb.AppendLine("      path: " + RuleEngine.YamlQuote(q.ContainsKey("path") ? q["path"] : "/"));
+                if (q.ContainsKey("host"))
+                {
+                    sb.AppendLine("      headers:");
+                    sb.AppendLine("        Host: " + RuleEngine.YamlQuote(q["host"]));
+                }
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string ParseVmessUri(string uriStr, out string name)
+        {
+            string b64 = uriStr.Substring("vmess://".Length).Trim();
+            b64 = b64.Replace('-', '+').Replace('_', '/');
+            int mod = b64.Length % 4;
+            if (mod > 0) b64 += new string('=', 4 - mod);
+            string json = Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+            var jss = new JavaScriptSerializer();
+            var d = jss.Deserialize<Dictionary<string, object>>(json);
+
+            Func<string, string> g = k => (d != null && d.ContainsKey(k) && d[k] != null) ? d[k].ToString() : "";
+            name = string.IsNullOrEmpty(g("ps")) ? ("VMess-" + g("add")) : g("ps");
+            string net = string.IsNullOrEmpty(g("net")) ? "tcp" : g("net");
+
+            int vmessPort = 443;
+            int.TryParse(g("port"), out vmessPort);
+            int vmessAid = 0;
+            int.TryParse(g("aid"), out vmessAid);
+            string vmessCipher = string.IsNullOrEmpty(g("scy")) ? "auto" : g("scy");
+
+            var sb = new StringBuilder();
+            sb.AppendLine("  - name: " + RuleEngine.YamlQuote(name));
+            sb.AppendLine("    type: vmess");
+            sb.AppendLine("    server: " + RuleEngine.YamlQuote(g("add")));
+            sb.AppendLine("    port: " + vmessPort);
+            sb.AppendLine("    uuid: " + RuleEngine.YamlQuote(g("id")));
+            sb.AppendLine("    alterId: " + vmessAid);
+            sb.AppendLine("    cipher: " + RuleEngine.YamlQuote(vmessCipher));
+            sb.AppendLine("    udp: true");
+            if (g("tls") == "tls")
+            {
+                sb.AppendLine("    tls: true");
+                if (!string.IsNullOrEmpty(g("sni"))) sb.AppendLine("    servername: " + RuleEngine.YamlQuote(g("sni")));
+            }
+            if (net == "ws")
+            {
+                sb.AppendLine("    network: ws");
+                sb.AppendLine("    ws-opts:");
+                sb.AppendLine("      path: " + RuleEngine.YamlQuote(string.IsNullOrEmpty(g("path")) ? "/" : g("path")));
+                if (!string.IsNullOrEmpty(g("host")))
+                {
+                    sb.AppendLine("      headers:");
+                    sb.AppendLine("        Host: " + RuleEngine.YamlQuote(g("host")));
+                }
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string ParseTrojanUri(string uriStr, out string name)
+        {
+            var u = new Uri(uriStr);
+            var q = ParseQuery(u.Query);
+            name = string.IsNullOrEmpty(u.Fragment) ? ("Trojan-" + u.Host) : Uri.UnescapeDataString(u.Fragment.TrimStart('#'));
+            string pwd = Uri.UnescapeDataString(u.UserInfo);
+            var sb = new StringBuilder();
+            sb.AppendLine("  - name: " + RuleEngine.YamlQuote(name));
+            sb.AppendLine("    type: trojan");
+            sb.AppendLine("    server: " + RuleEngine.YamlQuote(u.Host));
+            sb.AppendLine("    port: " + u.Port);
+            sb.AppendLine("    password: " + RuleEngine.YamlQuote(pwd));
+            sb.AppendLine("    udp: true");
+            if (q.ContainsKey("sni")) sb.AppendLine("    sni: " + RuleEngine.YamlQuote(q["sni"]));
+            if (q.ContainsKey("allowInsecure") && q["allowInsecure"] == "1") sb.AppendLine("    skip-cert-verify: true");
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string ParseSsUri(string uriStr, out string name)
+        {
+            string body = uriStr.Substring("ss://".Length);
+            name = "SS-Node";
+            int hashIdx = body.IndexOf('#');
+            if (hashIdx >= 0)
+            {
+                name = Uri.UnescapeDataString(body.Substring(hashIdx + 1));
+                body = body.Substring(0, hashIdx);
+            }
+            int qIdx = body.IndexOf('?');
+            if (qIdx >= 0) body = body.Substring(0, qIdx);
+
+            string method, pwd, host;
+            int port;
+            if (body.Contains("@"))
+            {
+                var parts = body.Split('@');
+                string userInfo = parts[0];
+                if (!userInfo.Contains(":"))
+                {
+                    string b = userInfo.Replace('-', '+').Replace('_', '/');
+                    if (b.Length % 4 > 0) b += new string('=', 4 - b.Length % 4);
+                    userInfo = Encoding.UTF8.GetString(Convert.FromBase64String(b));
+                }
+                int c = userInfo.IndexOf(':');
+                method = userInfo.Substring(0, c);
+                pwd = userInfo.Substring(c + 1);
+                var hp = parts[1].Split(':');
+                host = hp[0];
+                port = int.Parse(hp[1]);
+            }
+            else
+            {
+                string b = body.Replace('-', '+').Replace('_', '/');
+                if (b.Length % 4 > 0) b += new string('=', 4 - b.Length % 4);
+                string dec = Encoding.UTF8.GetString(Convert.FromBase64String(b));
+                var parts = dec.Split('@');
+                int c = parts[0].IndexOf(':');
+                method = parts[0].Substring(0, c);
+                pwd = parts[0].Substring(c + 1);
+                var hp = parts[1].Split(':');
+                host = hp[0];
+                port = int.Parse(hp[1]);
+            }
+
+            var sb = new StringBuilder();
+            sb.AppendLine("  - name: " + RuleEngine.YamlQuote(name));
+            sb.AppendLine("    type: ss");
+            sb.AppendLine("    server: " + RuleEngine.YamlQuote(host));
+            sb.AppendLine("    port: " + port);
+            sb.AppendLine("    cipher: " + RuleEngine.YamlQuote(method));
+            sb.AppendLine("    password: " + RuleEngine.YamlQuote(pwd));
+            sb.AppendLine("    udp: true");
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string ParseHy2Uri(string uriStr, out string name)
+        {
+            string normalized = uriStr.StartsWith("hy2://", StringComparison.OrdinalIgnoreCase)
+                ? "hysteria2://" + uriStr.Substring(6)
+                : uriStr;
+            var u = new Uri(normalized);
+            var q = ParseQuery(u.Query);
+            name = string.IsNullOrEmpty(u.Fragment) ? ("Hy2-" + u.Host) : Uri.UnescapeDataString(u.Fragment.TrimStart('#'));
+            string pwd = Uri.UnescapeDataString(u.UserInfo);
+            var sb = new StringBuilder();
+            sb.AppendLine("  - name: " + RuleEngine.YamlQuote(name));
+            sb.AppendLine("    type: hysteria2");
+            sb.AppendLine("    server: " + RuleEngine.YamlQuote(u.Host));
+            sb.AppendLine("    port: " + u.Port);
+            sb.AppendLine("    password: " + RuleEngine.YamlQuote(pwd));
+            if (q.ContainsKey("sni")) sb.AppendLine("    sni: " + RuleEngine.YamlQuote(q["sni"]));
+            if (q.ContainsKey("insecure") && q["insecure"] == "1") sb.AppendLine("    skip-cert-verify: true");
+            if (q.ContainsKey("mport")) sb.AppendLine("    ports: " + RuleEngine.YamlQuote(q["mport"]));
+            return sb.ToString().TrimEnd();
+        }
+    }
+}
