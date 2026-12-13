@@ -66,6 +66,7 @@ namespace ClaudeGuardStudio
 
         // Dashboard Hero & Summary
         private System.Windows.Shapes.Path scoreArcPath;
+        private RotateTransform scoreArcRotate;
         private TextBlock txtScoreNum;
         private TextBlock txtScoreLabel;
         private double currentDisplayedScore = 0;

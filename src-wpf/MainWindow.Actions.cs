@@ -25,6 +25,35 @@ namespace ClaudeGuardStudio
 {
     public partial class MainWindow
     {
+        private void StartScoreRingSpinner()
+        {
+            if (scoreAnimTimer != null) { scoreAnimTimer.Stop(); scoreAnimTimer = null; }
+            if (scoreArcPath == null || scoreArcRotate == null) return;
+            scoreArcPath.Stroke = BrushOf("#007AFF");
+            scoreArcPath.Data = BuildArcGeometry(46, 46, 42, 115.0);
+            var spin = new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(950))
+            {
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            scoreArcRotate.BeginAnimation(RotateTransform.AngleProperty, spin);
+            if (txtScoreNum != null)
+            {
+                txtScoreNum.FontSize = 18;
+                txtScoreNum.Text = "0/18";
+            }
+            if (txtScoreLabel != null) txtScoreLabel.Text = "体检中";
+        }
+
+        private void StopScoreRingSpinner()
+        {
+            if (scoreArcRotate != null)
+            {
+                scoreArcRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+                scoreArcRotate.Angle = 0;
+            }
+            if (txtScoreNum != null) txtScoreNum.FontSize = 24;
+        }
+
         // ==================== SMOOTH AUDIT & ANIMATED SCORE RING ====================
         private async Task RunAuditAsync()
         {
@@ -33,35 +62,46 @@ namespace ClaudeGuardStudio
             if (btnAuditRefresh != null) btnAuditRefresh.IsEnabled = false;
             if (btnDashRefresh != null) btnDashRefresh.IsEnabled = false;
 
-            txtTopStatus.Text = "正在检测...";
+            txtTopStatus.Text = "正在检测 0/18...";
             topStatusDot.Fill = BrushOf("#007AFF");
             Motion.StartBreath(topStatusDot);
-            txtScoreLabel.Text = "检测中";
+            StartScoreRingSpinner();
 
             currentSnap = new AuditSnapshot();
+            int doneCount = 0;
+            int totalExpected = Math.Max(18, checkResults.Count);
             var sw = Stopwatch.StartNew();
 
             try
             {
                 await AuditEngine.RunAllChecksAsync(currentSnap, res =>
                 {
+                    int curDone = Interlocked.Increment(ref doneCount);
                     this.Dispatcher.BeginInvoke((Action)(() =>
                     {
                         checkResults[res.Key] = res;
                         UpdateAuditRowUI(res);
+                        if (isChecking)
+                        {
+                            if (txtScoreNum != null) txtScoreNum.Text = curDone + "/" + totalExpected;
+                            if (txtTopStatus != null) txtTopStatus.Text = "正在检测 " + curDone + "/" + totalExpected + "...";
+                        }
                     }));
                 });
                 sw.Stop();
+                StopScoreRingSpinner();
                 UpdateHeroAndSummary(sw.ElapsedMilliseconds);
                 AddLog("AUDIT", string.Format("{0} 项体检完成（{1:F2}s）| 出口: {2} ({3}, CF:{4}) | DNS: {5}",
                     checkResults.Count, sw.ElapsedMilliseconds / 1000.0, currentSnap.ExitIp, currentSnap.ExitCountry, currentSnap.CfColo, currentSnap.DnsGeo));
             }
             catch (Exception ex)
             {
+                StopScoreRingSpinner();
                 AddLog("AUDIT-ERR", "体检异常：" + ex.Message);
             }
             finally
             {
+                StopScoreRingSpinner();
                 Motion.StopBreath(topStatusDot);
                 if (btnAuditRefresh != null) btnAuditRefresh.IsEnabled = true;
                 if (btnDashRefresh != null) btnDashRefresh.IsEnabled = true;

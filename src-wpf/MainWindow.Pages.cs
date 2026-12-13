@@ -54,6 +54,7 @@ namespace ClaudeGuardStudio
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             });
+            scoreArcRotate = new RotateTransform(0, 46, 46);
             scoreArcPath = new System.Windows.Shapes.Path
             {
                 Stroke = BrushOf("#34C759"),
@@ -61,7 +62,8 @@ namespace ClaudeGuardStudio
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
                 Width = 92,
-                Height = 92
+                Height = 92,
+                RenderTransform = scoreArcRotate
             };
             var ringCenter = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
             txtScoreNum = new TextBlock
