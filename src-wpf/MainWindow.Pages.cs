@@ -101,7 +101,7 @@ namespace ClaudeGuardStudio
             };
             txtHeroMeta = new TextBlock
             {
-                Text = string.Format("正在进行 {0} 项 Claude 深度审计、边缘风控头检测与基线校验", AuditEngine.CreateInitialChecks().Count),
+                Text = "正在检测美区网络与安全环境...",
                 FontSize = 12.5,
                 Foreground = BrushOf("#636369"),
                 Margin = new Thickness(0, 6, 0, 0),
@@ -127,8 +127,8 @@ namespace ClaudeGuardStudio
             btnVpnToggle = new Button
             {
                 Style = (Style)FindResource("PrimaryButton"),
-                MinWidth = 148,
-                Content = "一键开启美区 AI 环境"
+                MinWidth = 136,
+                Content = "开启美区环境"
             };
             btnVpnToggle.Click += async (s, e) => await OnVpnToggleClickAsync();
 
@@ -154,9 +154,9 @@ namespace ClaudeGuardStudio
             // 2. Clean Quick Launch Section (Claude-focused 3 tiles)
             stack.Children.Add(MakeAppleSectionTitle("快速启动"));
             launchGrid = new UniformGrid { Columns = 3, Margin = new Thickness(-7, 0, -7, 22) };
-            launchGrid.Children.Add(MakeAppLaunchTile("Claude 桌面端", "安全门禁启动官方应用", Icons.Rocket,   "#E07A57", () => OnLaunchClaudeClick()));
-            launchGrid.Children.Add(MakeAppLaunchTile("Claude 网页版", "独立防泄露 US-Chrome", Icons.Globe,    "#007AFF", () => OnLaunchChromeClick()));
-            launchGrid.Children.Add(MakeAppLaunchTile("Claude Code",   "美西代理隔离终端",     Icons.Terminal, "#2C2C2E", () => OnLaunchCliClick()));
+            launchGrid.Children.Add(MakeAppLaunchTile("Claude 桌面端", "安检启动 · 零代理透传", Icons.Rocket,   "#E07A57", () => OnLaunchClaudeClick()));
+            launchGrid.Children.Add(MakeAppLaunchTile("Claude 网页版", "独立美区隔离浏览器",   Icons.Globe,    "#007AFF", () => OnLaunchChromeClick()));
+            launchGrid.Children.Add(MakeAppLaunchTile("Claude Code",   "美区隔离终端",         Icons.Terminal, "#2C2C2E", () => OnLaunchCliClick()));
             stack.Children.Add(launchGrid);
 
             // 4. Unified Responsive Status Strip (3 cols wide -> 1 col narrow, zero clipping!)
@@ -258,7 +258,7 @@ namespace ClaudeGuardStudio
             stack.Children.Add(new TextBlock { Text = "订阅与规则", FontSize = 24, FontWeight = FontWeights.Bold, Foreground = BrushOf("#1D1D1F"), Margin = new Thickness(2, 0, 0, 6) });
             txtSubStatus = new TextBlock
             {
-                Text = "内置 Mihomo 独立解析 Clash YAML / Base64 / 节点链接，强制融合 2026 全 AI 生态规则与零泄露栈",
+                Text = "支持 Clash YAML、Base64 与节点分享链接，自动融合 AI 与防泄露规则",
                 FontSize = 12.5,
                 Foreground = BrushOf("#6E6E73"),
                 Margin = new Thickness(2, 0, 0, 18),
@@ -279,8 +279,8 @@ namespace ClaudeGuardStudio
 
             addStack.Children.Add(new TextBlock
             {
-                Text = "左栏填写名称（可选），右栏粘贴 Clash / Base64 订阅链接或 vless·vmess·trojan·ss·hy2 节点",
-                FontSize = 11,
+                Text = "左栏填名称（可选），右栏粘贴订阅或节点链接",
+                FontSize = 11.5,
                 Foreground = BrushOf("#8E8E93"),
                 Margin = new Thickness(2, 7, 0, 12)
             });
@@ -312,7 +312,7 @@ namespace ClaudeGuardStudio
             subsGrid = new UniformGrid { Columns = 2, Margin = new Thickness(-7, 0, -7, 22) };
             stack.Children.Add(subsGrid);
 
-            stack.Children.Add(MakeAppleSectionTitle("内置 2026 全 AI 生态规则引擎"));
+            stack.Children.Add(MakeAppleSectionTitle("分流规则与自定义"));
             var ruleStack = new StackPanel();
             txtRuleStats = new TextBlock
             {
@@ -489,7 +489,7 @@ namespace ClaudeGuardStudio
 
             var tStack = new StackPanel();
             tStack.Children.Add(new TextBlock { Text = "节点", FontSize = 24, FontWeight = FontWeights.Bold, Foreground = BrushOf("#1D1D1F") });
-            txtNodesStatus = new TextBlock { Text = "点击任意节点秒切，自动同步出口检测", FontSize = 12.5, Foreground = BrushOf("#6E6E73"), Margin = new Thickness(0, 4, 0, 0) };
+            txtNodesStatus = new TextBlock { Text = "点击节点立即切换并重置旧连接", FontSize = 12.5, Foreground = BrushOf("#6E6E73"), Margin = new Thickness(0, 4, 0, 0) };
             tStack.Children.Add(txtNodesStatus);
             Grid.SetColumn(tStack, 0); topGrid.Children.Add(tStack);
 
@@ -665,7 +665,7 @@ namespace ClaudeGuardStudio
             var allChecks = AuditEngine.CreateInitialChecks();
             foreach (var c in allChecks) checkResults[c.Key] = c;
 
-            txtAuditMeta = new TextBlock { Text = string.Format("{0} 项 2026-12 标准全并行检测（含边缘风控头、DIRECT 透传与版本指纹面）", allChecks.Count), FontSize = 12.5, Foreground = BrushOf("#6E6E73"), Margin = new Thickness(0, 4, 12, 0), TextWrapping = TextWrapping.Wrap };
+            txtAuditMeta = new TextBlock { Text = string.Format("{0} 项并行检测，覆盖出口、DNS、风控头与本地环境", allChecks.Count), FontSize = 12.5, Foreground = BrushOf("#6E6E73"), Margin = new Thickness(0, 4, 12, 0), TextWrapping = TextWrapping.Wrap };
             tStack.Children.Add(txtAuditMeta);
             Grid.SetColumn(tStack, 0); topGrid.Children.Add(tStack);
 
@@ -684,10 +684,10 @@ namespace ClaudeGuardStudio
             stack.Children.Add(topGrid);
 
             var netKeys = new HashSet<string> { "proxy", "tun", "ip", "baseline", "multiip", "iprep", "dns", "webrtc", "tls", "edge" };
-            stack.Children.Add(MakeAppleSectionTitle("网络出口、基线与边缘风控"));
+            stack.Children.Add(MakeAppleSectionTitle("网络与风控"));
             stack.Children.Add(BuildGroupedAuditCard(allChecks.Where(c => netKeys.Contains(c.Key)).ToList()));
 
-            stack.Children.Add(MakeAppleSectionTitle("本地指纹、零代理透传与客户端版本", 20));
+            stack.Children.Add(MakeAppleSectionTitle("本地环境与客户端", 20));
             stack.Children.Add(BuildGroupedAuditCard(allChecks.Where(c => !netKeys.Contains(c.Key)).ToList()));
 
             return WrapPageContainer(stack);
@@ -764,10 +764,10 @@ namespace ClaudeGuardStudio
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var tStack = new StackPanel();
-            tStack.Children.Add(new TextBlock { Text = "Claude 账号与日志", FontSize = 24, FontWeight = FontWeights.Bold, Foreground = BrushOf("#1D1D1F") });
+            tStack.Children.Add(new TextBlock { Text = "账号与日志", FontSize = 24, FontWeight = FontWeights.Bold, Foreground = BrushOf("#1D1D1F") });
             txtAccountSub = new TextBlock
             {
-                Text = "专注 Claude 桌面端、网页版与 Claude Code 的 A–D 物理隔离账号切换",
+                Text = "A–D 独立账号隔离切换，自动归档并保留配置",
                 FontSize = 12.5,
                 Foreground = BrushOf("#6E6E73"),
                 Margin = new Thickness(0, 4, 0, 0),
@@ -831,12 +831,12 @@ namespace ClaudeGuardStudio
             stack.Children.Add(accountGrid);
             UpdatePlatformTabsUI();
 
-            stack.Children.Add(MakeAppleSectionTitle("实时 Claude 全流量接管监控（每 2 秒刷新 · 自动落盘）"));
+            stack.Children.Add(MakeAppleSectionTitle("实时流量监控"));
             var trafficStack = new StackPanel();
             var trafficHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
             txtTrafficSummary = new TextBlock
             {
-                Text = "等待 Claude 活跃连接（所有 Claude Desktop / Code / 网页连接均实时显示并写入 claude-traffic.log）",
+                Text = "等待活跃连接 · 自动记录到 claude-traffic.log",
                 FontSize = 12,
                 FontWeight = FontWeights.Medium,
                 Foreground = BrushOf("#1B8A3D"),
@@ -896,14 +896,14 @@ namespace ClaudeGuardStudio
                 TextWrapping = TextWrapping.NoWrap,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Text = "暂无活跃 Claude 连接（打开 Claude Desktop / 网页版 / Claude Code 后将实时显示每条接管连接）"
+                Text = "暂无活跃连接（打开 Claude 后将实时显示每条接管记录）"
             };
             trafficStack.Children.Add(txtLiveTrafficBox);
             var trafficCard = MakeAppleCard(trafficStack, new Thickness(18, 16, 18, 16), 16);
             trafficCard.Margin = new Thickness(0, 0, 0, 22);
             stack.Children.Add(trafficCard);
 
-            stack.Children.Add(MakeAppleSectionTitle("运行日志与目录"));
+            stack.Children.Add(MakeAppleSectionTitle("运行日志"));
             var logStack = new StackPanel();
             var toolRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
             toolRow.Children.Add(MakeDirLinkBtn("应用目录", CoreManager.AppRoot));

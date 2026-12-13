@@ -196,11 +196,10 @@ namespace ClaudeGuardStudio
             txtHeroLocation.Text = !string.IsNullOrEmpty(currentSnap.ExitCity)
                 ? string.Format("{0}, {1}", currentSnap.ExitCity, currentSnap.ExitCountry)
                 : (!string.IsNullOrEmpty(currentSnap.ExitIp) ? currentSnap.ExitIp : "未连接美区 VPN");
-            txtHeroMeta.Text = string.Format("{0} · {1} · Cloudflare {2} · 耗时 {3:F1}s",
+            txtHeroMeta.Text = string.Format("{0} · {1} · CF {2}",
                 string.IsNullOrEmpty(currentSnap.ExitIp) ? "--" : currentSnap.ExitIp,
                 string.IsNullOrEmpty(currentSnap.ExitOrg) ? "待探测" : currentSnap.ExitOrg,
-                string.IsNullOrEmpty(currentSnap.CfColo) ? "--" : currentSnap.CfColo,
-                sec);
+                string.IsNullOrEmpty(currentSnap.CfColo) ? "--" : currentSnap.CfColo);
 
             txtSumNode.Text = !string.IsNullOrEmpty(currentSnap.DnsGeo) && currentSnap.DnsGeo.IndexOf("United States", StringComparison.OrdinalIgnoreCase) >= 0
                 ? "零泄露 · 美国"
@@ -237,22 +236,22 @@ namespace ClaudeGuardStudio
             if (mode == VpnRuntimeMode.BuiltInCore)
             {
                 btnVpnToggle.Style = (Style)FindResource("ConnectedButton");
-                btnVpnToggle.Content = (pc != null && pc.IsAllTakenOver) ? "整机已接管 · 还原" : "已连接 · 一键还原";
-                txtSidebarVpnMode.Text = "● 内置 VPN · 整机接管中";
+                btnVpnToggle.Content = (pc != null && pc.IsAllTakenOver) ? "已接管 · 还原" : "已连接 · 还原";
+                txtSidebarVpnMode.Text = "● 内置美区 VPN";
                 txtSidebarVpnMode.Foreground = BrushOf("#1B8A3D");
             }
             else if (mode == VpnRuntimeMode.ExternalClashVerge)
             {
                 btnVpnToggle.Style = (Style)FindResource("PrimaryButton");
-                btnVpnToggle.Content = "一键接管整机环境";
+                btnVpnToggle.Content = "一键接管美区";
                 txtSidebarVpnMode.Text = "● 外部 Clash 在线";
                 txtSidebarVpnMode.Foreground = BrushOf("#007AFF");
             }
             else
             {
                 btnVpnToggle.Style = (Style)FindResource("PrimaryButton");
-                btnVpnToggle.Content = "一键开启美区 AI 环境";
-                txtSidebarVpnMode.Text = "○ 未连接 · 国内日常";
+                btnVpnToggle.Content = "开启美区环境";
+                txtSidebarVpnMode.Text = "○ 未连接";
                 txtSidebarVpnMode.Foreground = BrushOf("#8E8E93");
                 txtSidebarSpeed.Text = "↑ 0 B/s   ↓ 0 B/s";
             }
@@ -736,18 +735,17 @@ namespace ClaudeGuardStudio
 
             if (txtTrafficSummary == null || txtLiveTrafficBox == null) return;
             int osTun = osSock != null ? osSock.FakeIpTunSockets : 0;
-            int osLoc = osSock != null ? osSock.LocalOrLanSockets : 0;
             int osPub = osSock != null ? osSock.DirectPublicSockets : 0;
             int osUdp = osSock != null ? osSock.UdpEndpoints : 0;
-            txtTrafficSummary.Text = string.Format("Mihomo 活跃 {0}（美区 {1} · 拦截 {2}）· OS内核(TCP-TUN:{3} UDP:{4} 本地:{5} 公网直连:{6}) · WFP硬锁 {7}",
+            txtTrafficSummary.Text = string.Format("活跃 {0} · 美区 {1} · 拦截 {2} · 内核(TUN {3} / UDP {4} / 直连 {5}) · WFP {6}",
                 traffic.LiveConnections.Count, traffic.ProxiedConns, traffic.RejectedConns,
-                osTun, osUdp, osLoc, osPub,
+                osTun, osUdp, osPub,
                 KernelFirewallGuard.IsKernelLockActiveCached ? "ON" : "OFF");
             txtTrafficSummary.Foreground = (traffic.DirectLeakConns > 0 || osPub > 0) ? BrushOf("#D92D20") : BrushOf("#1B8A3D");
 
             if (traffic.LiveConnections.Count == 0)
             {
-                txtLiveTrafficBox.Text = "暂无活跃 Claude 连接（打开 Claude Desktop / 网页版 / Claude Code 后将实时显示每条接管连接）";
+                txtLiveTrafficBox.Text = "暂无活跃连接（打开 Claude 后将实时显示每条接管记录）";
                 return;
             }
 
