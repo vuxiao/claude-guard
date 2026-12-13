@@ -230,6 +230,7 @@ namespace ClaudeGuardStudio
 
                 await Task.Run(() => SubscriptionManager.EnsureInitialized());
                 RefreshSubsPage();
+                RefreshAccountsPage();
 
                 if (SubscriptionManager.LoadAll().Count == 0 && CoreManager.GetCurrentMode() == VpnRuntimeMode.Disconnected)
                 {
@@ -1411,7 +1412,6 @@ namespace ClaudeGuardStudio
             accountGrid = new UniformGrid { Columns = 2, Margin = new Thickness(-7, 0, -7, 24) };
             stack.Children.Add(accountGrid);
             UpdatePlatformTabsUI();
-            RefreshAccountsPage();
 
             stack.Children.Add(MakeAppleSectionTitle("运行日志与目录"));
             var logStack = new StackPanel();
@@ -1486,19 +1486,29 @@ namespace ClaudeGuardStudio
             }
         }
 
-        private async void RefreshAccountsPage()
+        private void RefreshAccountsPage()
         {
             if (accountGrid == null) return;
             int gen = Interlocked.Increment(ref accountRefreshGen);
             AccountPlatform capturedPlat = currentAccountPlatform;
-            List<AccountSlotInfo> slots;
-            try
+            Task.Run(() =>
             {
-                slots = await Task.Run(() => AccountManager.GetSlotsInfo(capturedPlat));
-            }
-            catch { return; }
-            if (gen != accountRefreshGen) return;
+                List<AccountSlotInfo> slots;
+                try
+                {
+                    slots = AccountManager.GetSlotsInfo(capturedPlat);
+                }
+                catch { return; }
+                this.Dispatcher.BeginInvoke((Action)(() =>
+                {
+                    if (gen != accountRefreshGen || accountGrid == null) return;
+                    RenderAccountSlots(capturedPlat, slots);
+                }));
+            });
+        }
 
+        private void RenderAccountSlots(AccountPlatform capturedPlat, List<AccountSlotInfo> slots)
+        {
             accountGrid.Children.Clear();
             string[] avatarHex = new string[] { "#007AFF", "#34C759", "#FF9500", "#AF52DE" };
 

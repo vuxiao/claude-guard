@@ -1198,6 +1198,7 @@ namespace ClaudeGuardStudio
 
                         await udp.SendAsync(req, req.Length, new IPEndPoint(target, port));
                         var recvTask = udp.ReceiveAsync();
+                        var _ignored = recvTask.ContinueWith(t => { var _ex = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
                         if (await Task.WhenAny(recvTask, Task.Delay(1800)) == recvTask)
                         {
                             string parsed = ParseStunMappedIp(recvTask.Result.Buffer);
