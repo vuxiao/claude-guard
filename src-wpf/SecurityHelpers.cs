@@ -16,6 +16,31 @@ namespace ClaudeGuardStudio
     public static class SecurityHelpers
     {
         private static readonly object fileIoLock = new object();
+        private static readonly object errLogLock = new object();
+
+        public static void LogError(string context, Exception ex)
+        {
+            if (ex == null) return;
+            lock (errLogLock)
+            {
+                try
+                {
+                    string logDir = Path.Combine(CoreManager.AppRoot, "data", "logs");
+                    Directory.CreateDirectory(logDir);
+                    string errFile = Path.Combine(logDir, "errors.log");
+                    if (File.Exists(errFile) && new FileInfo(errFile).Length > 512 * 1024)
+                    {
+                        string bak = errFile + ".old";
+                        if (File.Exists(bak)) File.Delete(bak);
+                        File.Move(errFile, bak);
+                    }
+                    string line = string.Format("[{0:yyyy-MM-dd HH:mm:ss}] [{1}] {2}: {3}\r\n",
+                        DateTime.Now, context ?? "ERR", ex.GetType().Name, ex.Message);
+                    File.AppendAllText(errFile, line, Encoding.UTF8);
+                }
+                catch { }
+            }
+        }
 
         public static string Sys32(string exeName)
         {

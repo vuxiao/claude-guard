@@ -50,7 +50,7 @@ namespace ClaudeGuardStudio
                     {
                         string id = "builtin-default";
                         string subFile = Path.Combine(SubsDir, id + ".yaml");
-                        File.WriteAllText(subFile, proxiesBlock, new UTF8Encoding(false));
+                        SecurityHelpers.AtomicWriteAllText(subFile, SecurityHelpers.ProtectString(proxiesBlock));
 
                         var item = new SubscriptionItem
                         {
@@ -82,13 +82,19 @@ namespace ClaudeGuardStudio
             {
                 if (File.Exists(IndexFile))
                 {
-                    var jss = new JavaScriptSerializer();
-                    var loaded = jss.Deserialize<List<SubscriptionItem>>(File.ReadAllText(IndexFile, Encoding.UTF8));
-                    if (loaded != null) list = loaded;
+                    string raw = File.ReadAllText(IndexFile, Encoding.UTF8).Trim();
+                    string json = SecurityHelpers.UnprotectString(raw);
+                    if (!string.IsNullOrEmpty(json))
+                    {
+                        var jss = new JavaScriptSerializer();
+                        var loaded = jss.Deserialize<List<SubscriptionItem>>(json);
+                        if (loaded != null) list = loaded;
+                    }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                SecurityHelpers.LogError("SubscriptionManager.LoadAll", ex);
                 SecurityHelpers.BackupCorruptFile(IndexFile);
             }
             return list;
@@ -97,7 +103,16 @@ namespace ClaudeGuardStudio
         public static void SaveAll(List<SubscriptionItem> list)
         {
             var jss = new JavaScriptSerializer();
-            SecurityHelpers.AtomicWriteAllText(IndexFile, jss.Serialize(list));
+            SecurityHelpers.AtomicWriteAllText(IndexFile, SecurityHelpers.ProtectString(jss.Serialize(list)));
+        }
+
+        private static string ReadSubProxiesFile(string path)
+        {
+            string raw = File.ReadAllText(path, Encoding.UTF8);
+            string trimmed = raw.Trim();
+            if (trimmed.StartsWith("dpapi:", StringComparison.Ordinal))
+                return SecurityHelpers.UnprotectString(trimmed);
+            return raw;
         }
 
         public static SubscriptionItem GetActiveSubscription()
@@ -209,7 +224,7 @@ namespace ClaudeGuardStudio
             item.UpdatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             ParseSubscriptionUserInfo(userInfoHeader, item);
 
-            SecurityHelpers.AtomicWriteAllText(item.FilePath, proxiesBlock);
+            SecurityHelpers.AtomicWriteAllText(item.FilePath, SecurityHelpers.ProtectString(proxiesBlock));
             SaveAll(list);
 
             return Tuple.Create(true, string.Format("成功解析 {0} 个节点（其中美国节点 {1} 个，格式：{2}）",
@@ -249,7 +264,7 @@ namespace ClaudeGuardStudio
                 UpdatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
                 IsActive = false
             };
-            File.WriteAllText(item.FilePath, proxiesBlock, new UTF8Encoding(false));
+            SecurityHelpers.AtomicWriteAllText(item.FilePath, SecurityHelpers.ProtectString(proxiesBlock));
             list.Add(item);
             SaveAll(list);
 
@@ -265,7 +280,7 @@ namespace ClaudeGuardStudio
                 return false;
             }
 
-            string proxiesBlock = File.ReadAllText(sub.FilePath, Encoding.UTF8);
+            string proxiesBlock = ReadSubProxiesFile(sub.FilePath);
             string cleanBlock;
             List<string> names;
             if (!ExtractClashProxiesBlock(proxiesBlock, out cleanBlock, out names) || names.Count == 0)

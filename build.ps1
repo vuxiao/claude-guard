@@ -3,6 +3,9 @@
     One-click zero-dependency build script for Claude Guard (WPF / .NET Framework 4.8).
     No Visual Studio or external SDK required — compiles directly via Windows built-in csc.exe.
 #>
+param(
+    [switch]$ForceStop
+)
 $ErrorActionPreference = 'Stop'
 
 $rootDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -20,12 +23,12 @@ if (-not (Test-Path $csc)) {
 
 $running = Get-Process -Name 'ClaudeSwitcher' -ErrorAction SilentlyContinue
 if ($running) {
-    Write-Host "Stopping running ClaudeSwitcher instance..." -ForegroundColor Yellow
-    try {
+    if ($ForceStop) {
+        Write-Host "Stopping running ClaudeSwitcher instance (-ForceStop)..." -ForegroundColor Yellow
         $running | Stop-Process -Force -ErrorAction Stop
         Start-Sleep -Milliseconds 350
-    } catch {
-        throw "ClaudeSwitcher.exe is currently running with elevated privileges. Please quit it from the system tray before building."
+    } else {
+        throw "ClaudeSwitcher.exe is currently running. Please quit it cleanly from the system tray before building (or pass -ForceStop)."
     }
 }
 
