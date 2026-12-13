@@ -22,7 +22,7 @@ namespace ClaudeGuardStudio
 
     public static class CoreManager
     {
-        public static readonly string AppRoot = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+        public static readonly string AppRoot = (Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location) ?? AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\', '/');
         public static readonly string CoreDir = Path.Combine(AppRoot, "core");
         public static readonly string CoreExe = Path.Combine(CoreDir, "mihomo.exe");
         public static readonly string CoreConfig = Path.Combine(CoreDir, "us-guard-config.yaml");
@@ -506,6 +506,8 @@ namespace ClaudeGuardStudio
                 return await Task.Run(async () =>
                 {
                     SubscriptionManager.EnsureInitialized();
+                    // Always upgrade/rebuild stale us-guard-config.yaml if ports or DPAPI secret changed!
+                    EnsureCoreConfigSyncedWithCurrentSpec();
                     if (!IsBuiltInCoreAvailable())
                         return Tuple.Create(false, "未找到内置内核或配置文件，请先点击自动初始化内核并导入订阅");
 
@@ -567,6 +569,7 @@ namespace ClaudeGuardStudio
                         {
                             if (p.HasExited)
                             {
+                                RestoreExternalClashServiceIfStopped();
                                 string detail = string.IsNullOrEmpty(lastErrLine) ? "" : ("：" + lastErrLine);
                                 return Tuple.Create(false, "内置内核启动后异常退出（退出码 " + p.ExitCode + "）" + detail);
                             }
@@ -583,6 +586,7 @@ namespace ClaudeGuardStudio
                         if (!ready)
                         {
                             StopBuiltInVpn();
+                            RestoreExternalClashServiceIfStopped();
                             return Tuple.Create(false, string.Format("内置 VPN 启动超时（端口 {0}/{1} 未就绪），详见 data\\logs\\mihomo.log", MixedPort, ApiPort));
                         }
 
@@ -592,6 +596,7 @@ namespace ClaudeGuardStudio
                     catch (Exception ex)
                     {
                         StopBuiltInVpn();
+                        RestoreExternalClashServiceIfStopped();
                         return Tuple.Create(false, "启动内置内核失败：" + ex.Message);
                     }
                 }).ConfigureAwait(false);
@@ -602,23 +607,60 @@ namespace ClaudeGuardStudio
             }
         }
 
+        private static void EnsureCoreConfigSyncedWithCurrentSpec()
+        {
+            try
+            {
+                if (!File.Exists(CoreConfig)) return;
+                string txt = File.ReadAllText(CoreConfig, Encoding.UTF8);
+                string curSecret = GetBuiltInSecret();
+                bool hasPort = txt.IndexOf("mixed-port: " + BuiltInMixedPort, StringComparison.Ordinal) >= 0;
+                bool hasCtrl = txt.IndexOf("external-controller: " + BuiltInEndpoint, StringComparison.Ordinal) >= 0;
+                bool hasSec  = txt.IndexOf(curSecret, StringComparison.Ordinal) >= 0;
+                if (hasPort && hasCtrl && hasSec) return;
+
+                string err;
+                if (SubscriptionManager.RebuildActiveCoreConfig("rule", out err))
+                    return;
+
+                // Fallback: extract proxies directly from existing CoreConfig and rebuild in-place
+                string proxiesBlock;
+                List<string> names;
+                if (SubscriptionManager.ExtractClashProxiesBlock(txt, out proxiesBlock, out names) && names.Count > 0)
+                {
+                    string rebuilt = RuleEngine.BuildStandaloneConfig(proxiesBlock, names, "rule");
+                    if (SubscriptionManager.ValidateConfigWithMihomo(rebuilt, out err))
+                        SecurityHelpers.AtomicWriteAllText(CoreConfig, rebuilt);
+                }
+            }
+            catch (Exception ex)
+            {
+                SecurityHelpers.LogError("CoreManager.EnsureCoreConfigSynced", ex);
+            }
+        }
+
         public static void StopBuiltInVpn()
         {
             StopTrafficMonitor();
+            Process procToKill = null;
             lock (stateLock)
+            {
+                procToKill = builtInProcess;
+                builtInProcess = null;
+                builtInRunningCached = false;
+            }
+            if (procToKill != null)
             {
                 try
                 {
-                    if (builtInProcess != null && !builtInProcess.HasExited)
+                    if (!procToKill.HasExited)
                     {
-                        builtInProcess.Kill();
-                        builtInProcess.WaitForExit(2000);
+                        procToKill.Kill();
+                        procToKill.WaitForExit(2000);
                     }
                 }
                 catch { }
-                DisposeProcessQuietly(builtInProcess);
-                builtInProcess = null;
-                builtInRunningCached = false;
+                DisposeProcessQuietly(procToKill);
             }
 
             try

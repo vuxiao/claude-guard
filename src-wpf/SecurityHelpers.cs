@@ -310,7 +310,7 @@ namespace ClaudeGuardStudio
                         stderr = "Process timed out after " + timeoutMs + "ms";
                         return false;
                     }
-                    p.WaitForExit(); // flush async readers
+                    p.WaitForExit(200); // brief bounded flush; never block indefinitely on inherited grandchild handles
                     exitCode = p.ExitCode;
                     stdout = sbOut.ToString().Trim();
                     stderr = sbErr.ToString().Trim();
