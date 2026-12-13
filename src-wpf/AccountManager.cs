@@ -301,7 +301,7 @@ namespace ClaudeGuardStudio
                 string label = st.ContainsKey(lk) && st[lk] != null ? st[lk].ToString() : defaultLabel;
                 if (string.IsNullOrWhiteSpace(label)) label = defaultLabel;
 
-                bool hasSnap = Directory.Exists(dir) && Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Length > 0;
+                bool hasSnap = Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Any();
                 long size = 0;
                 string lastSaved = "未建立";
 
@@ -309,10 +309,9 @@ namespace ClaudeGuardStudio
                 {
                     try
                     {
-                        var files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories);
                         DateTime latest = DateTime.MinValue;
                         int count = 0;
-                        foreach (var f in files)
+                        foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
                         {
                             var fi = new FileInfo(f);
                             size += fi.Length;
@@ -566,38 +565,49 @@ namespace ClaudeGuardStudio
             try
             {
                 Directory.CreateDirectory(dir);
+                var jss = new JavaScriptSerializer { MaxJsonLength = 10 * 1024 * 1024 };
+
                 string cfgJson = Path.Combine(dir, "config.json");
-                var jss = new JavaScriptSerializer();
                 var dict = new Dictionary<string, object>();
+                bool cfgOk = true;
                 if (File.Exists(cfgJson))
                 {
                     try
                     {
                         var loaded = jss.Deserialize<Dictionary<string, object>>(File.ReadAllText(cfgJson, Encoding.UTF8));
                         if (loaded != null) dict = loaded;
+                        else cfgOk = false;
                     }
-                    catch { }
+                    catch { cfgOk = false; } // Never overwrite an unparseable config.json!
                 }
-                dict["locale"] = "en-US";
-                SecurityHelpers.AtomicWriteAllText(cfgJson, jss.Serialize(dict));
+                if (cfgOk)
+                {
+                    dict["locale"] = "en-US";
+                    SecurityHelpers.AtomicWriteAllText(cfgJson, jss.Serialize(dict));
+                }
 
                 string prefPath = Path.Combine(dir, "Preferences");
                 var pref = new Dictionary<string, object>();
+                bool prefOk = true;
                 if (File.Exists(prefPath))
                 {
                     try
                     {
                         var loaded = jss.Deserialize<Dictionary<string, object>>(File.ReadAllText(prefPath, Encoding.UTF8));
                         if (loaded != null) pref = loaded;
+                        else prefOk = false;
                     }
-                    catch { }
+                    catch { prefOk = false; } // Never overwrite an unparseable Preferences!
                 }
-                pref["intl"] = new Dictionary<string, object>
+                if (prefOk)
                 {
-                    { "accept_languages", "en-US,en" },
-                    { "selected_languages", "en-US,en" }
-                };
-                SecurityHelpers.AtomicWriteAllText(prefPath, jss.Serialize(pref));
+                    var intl = (pref.ContainsKey("intl") ? pref["intl"] as Dictionary<string, object> : null)
+                               ?? new Dictionary<string, object>();
+                    intl["accept_languages"] = "en-US,en";
+                    intl["selected_languages"] = "en-US,en";
+                    pref["intl"] = intl;
+                    SecurityHelpers.AtomicWriteAllText(prefPath, jss.Serialize(pref));
+                }
             }
             catch { }
         }
@@ -677,6 +687,11 @@ namespace ClaudeGuardStudio
             }
             foreach (var d in Directory.GetDirectories(src))
             {
+                try
+                {
+                    if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) continue; // Skip junctions/symlinks
+                }
+                catch { continue; }
                 string name = Path.GetFileName(d);
                 if (skipDirs.Any(s => string.Equals(s, name, StringComparison.OrdinalIgnoreCase))) continue;
                 CopyRecursiveStrict(d, Path.Combine(dst, name), skipDirs);

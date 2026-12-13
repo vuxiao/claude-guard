@@ -535,6 +535,7 @@ namespace ClaudeGuardStudio
                         };
 
                         p.Start();
+                        SecurityHelpers.AttachChildToKillOnCloseJob(p);
                         lock (stateLock) { AttachManagedProcess(p); }
                         p.BeginOutputReadLine();
                         p.BeginErrorReadLine();

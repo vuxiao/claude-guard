@@ -36,6 +36,8 @@ namespace ClaudeGuardStudio
         public static void EnsureInitialized()
         {
             Directory.CreateDirectory(SubsDir);
+            // Never overwrite an existing (possibly corrupt) subscriptions.json!
+            if (File.Exists(IndexFile)) return;
             var list = LoadAll();
             if (list.Count == 0 && File.Exists(CoreManager.CoreConfig))
             {
@@ -312,7 +314,11 @@ namespace ClaudeGuardStudio
         public static bool ValidateConfigWithMihomo(string yamlText, out string error)
         {
             error = "";
-            if (!File.Exists(CoreManager.CoreExe)) return true;
+            if (!File.Exists(CoreManager.CoreExe))
+            {
+                error = "未找到内置内核 core\\mihomo.exe，无法校验配置";
+                return false;
+            }
             string tmp = Path.Combine(CoreManager.CoreDir, "validate-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".yaml");
             try
             {
@@ -327,8 +333,16 @@ namespace ClaudeGuardStudio
                     out exitCode, out stdout, out stderr);
                 if (!ok)
                 {
-                    error = (stderr + "\n" + stdout).Trim();
-                    if (error.Length > 300) error = error.Substring(0, 300);
+                    string combined = (stderr + "\n" + stdout).Trim();
+                    // Prefer error/fatal lines over leading level=info lines (fixes B3 truncation)
+                    var errLines = combined.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                        .Where(l => l.IndexOf("level=error", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                    l.IndexOf("level=fatal", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                    l.IndexOf("err=", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                    l.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0)
+                        .ToList();
+                    error = errLines.Count > 0 ? string.Join("\n", errLines) : combined;
+                    if (error.Length > 500) error = error.Substring(error.Length - 500);
                     return false;
                 }
                 return true;
@@ -476,8 +490,10 @@ namespace ClaudeGuardStudio
                     continue;
                 }
 
-                // Exit proxies: when hitting another top-level YAML key (no leading whitespace, not comment, not list item)
-                if (Regex.IsMatch(line, @"^[A-Za-z0-9_-]+\s*:"))
+                // Exit proxies: when hitting ANY non-indented top-level YAML key (quoted or unquoted) or doc separator
+                if (line.Length > 0 && !char.IsWhiteSpace(line[0]) && line[0] != '#' && line[0] != '-')
+                    break;
+                if (line.StartsWith("---", StringComparison.Ordinal) || line.StartsWith("...", StringComparison.Ordinal))
                     break;
 
                 outLines.Add(line);
@@ -595,8 +611,8 @@ namespace ClaudeGuardStudio
             {
                 int i = pair.IndexOf('=');
                 if (i <= 0) continue;
-                string k = Uri.UnescapeDataString(pair.Substring(0, i));
-                string v = Uri.UnescapeDataString(pair.Substring(i + 1));
+                string k = Uri.UnescapeDataString(pair.Substring(0, i).Replace('+', ' '));
+                string v = Uri.UnescapeDataString(pair.Substring(i + 1).Replace('+', ' '));
                 d[k] = v;
             }
             return d;
@@ -614,11 +630,12 @@ namespace ClaudeGuardStudio
             string fp = q.ContainsKey("fp") ? q["fp"] : "chrome";
             string flow = q.ContainsKey("flow") ? q["flow"] : "";
 
+            int vlessPort = u.Port > 0 ? u.Port : 443;
             var sb = new StringBuilder();
             sb.AppendLine("  - name: " + RuleEngine.YamlQuote(name));
             sb.AppendLine("    type: vless");
             sb.AppendLine("    server: " + RuleEngine.YamlQuote(u.Host));
-            sb.AppendLine("    port: " + u.Port);
+            sb.AppendLine("    port: " + vlessPort);
             sb.AppendLine("    uuid: " + RuleEngine.YamlQuote(uuid));
             sb.AppendLine("    udp: true");
             sb.AppendLine("    network: " + RuleEngine.YamlQuote(net));
@@ -643,6 +660,15 @@ namespace ClaudeGuardStudio
                 {
                     sb.AppendLine("      headers:");
                     sb.AppendLine("        Host: " + RuleEngine.YamlQuote(q["host"]));
+                }
+            }
+            else if (net == "grpc")
+            {
+                string svc = q.ContainsKey("serviceName") ? q["serviceName"] : "";
+                if (!string.IsNullOrEmpty(svc))
+                {
+                    sb.AppendLine("    grpc-opts:");
+                    sb.AppendLine("      grpc-service-name: " + RuleEngine.YamlQuote(svc));
                 }
             }
             return sb.ToString().TrimEnd();
@@ -702,15 +728,39 @@ namespace ClaudeGuardStudio
             var q = ParseQuery(u.Query);
             name = string.IsNullOrEmpty(u.Fragment) ? ("Trojan-" + u.Host) : Uri.UnescapeDataString(u.Fragment.TrimStart('#'));
             string pwd = Uri.UnescapeDataString(u.UserInfo);
+            int trojanPort = u.Port > 0 ? u.Port : 443;
+            string trojanNet = q.ContainsKey("type") ? q["type"] : "tcp";
             var sb = new StringBuilder();
             sb.AppendLine("  - name: " + RuleEngine.YamlQuote(name));
             sb.AppendLine("    type: trojan");
             sb.AppendLine("    server: " + RuleEngine.YamlQuote(u.Host));
-            sb.AppendLine("    port: " + u.Port);
+            sb.AppendLine("    port: " + trojanPort);
             sb.AppendLine("    password: " + RuleEngine.YamlQuote(pwd));
             sb.AppendLine("    udp: true");
             if (q.ContainsKey("sni")) sb.AppendLine("    sni: " + RuleEngine.YamlQuote(q["sni"]));
+            else if (q.ContainsKey("peer")) sb.AppendLine("    sni: " + RuleEngine.YamlQuote(q["peer"]));
             if (q.ContainsKey("allowInsecure") && q["allowInsecure"] == "1") sb.AppendLine("    skip-cert-verify: true");
+            if (trojanNet == "ws")
+            {
+                sb.AppendLine("    network: ws");
+                sb.AppendLine("    ws-opts:");
+                sb.AppendLine("      path: " + RuleEngine.YamlQuote(q.ContainsKey("path") ? q["path"] : "/"));
+                if (q.ContainsKey("host"))
+                {
+                    sb.AppendLine("      headers:");
+                    sb.AppendLine("        Host: " + RuleEngine.YamlQuote(q["host"]));
+                }
+            }
+            else if (trojanNet == "grpc")
+            {
+                sb.AppendLine("    network: grpc");
+                string svc = q.ContainsKey("serviceName") ? q["serviceName"] : "";
+                if (!string.IsNullOrEmpty(svc))
+                {
+                    sb.AppendLine("    grpc-opts:");
+                    sb.AppendLine("      grpc-service-name: " + RuleEngine.YamlQuote(svc));
+                }
+            }
             return sb.ToString().TrimEnd();
         }
 
@@ -729,10 +779,12 @@ namespace ClaudeGuardStudio
 
             string method, pwd, host;
             int port;
-            if (body.Contains("@"))
+            string hostPort;
+            int atIdx = body.LastIndexOf('@');
+            if (atIdx > 0)
             {
-                var parts = body.Split('@');
-                string userInfo = parts[0];
+                string userInfo = body.Substring(0, atIdx);
+                hostPort = body.Substring(atIdx + 1).TrimEnd('/');
                 if (!userInfo.Contains(":"))
                 {
                     string b = userInfo.Replace('-', '+').Replace('_', '/');
@@ -742,23 +794,24 @@ namespace ClaudeGuardStudio
                 int c = userInfo.IndexOf(':');
                 method = userInfo.Substring(0, c);
                 pwd = userInfo.Substring(c + 1);
-                var hp = parts[1].Split(':');
-                host = hp[0];
-                port = int.Parse(hp[1]);
             }
             else
             {
                 string b = body.Replace('-', '+').Replace('_', '/');
                 if (b.Length % 4 > 0) b += new string('=', 4 - b.Length % 4);
                 string dec = Encoding.UTF8.GetString(Convert.FromBase64String(b));
-                var parts = dec.Split('@');
-                int c = parts[0].IndexOf(':');
-                method = parts[0].Substring(0, c);
-                pwd = parts[0].Substring(c + 1);
-                var hp = parts[1].Split(':');
-                host = hp[0];
-                port = int.Parse(hp[1]);
+                int decAt = dec.LastIndexOf('@');
+                string userInfo = dec.Substring(0, decAt);
+                hostPort = dec.Substring(decAt + 1).TrimEnd('/');
+                int c = userInfo.IndexOf(':');
+                method = userInfo.Substring(0, c);
+                pwd = userInfo.Substring(c + 1);
             }
+
+            // Support both IPv4/domain:port and [IPv6]:port
+            int lastColon = hostPort.LastIndexOf(':');
+            host = hostPort.Substring(0, lastColon).Trim('[', ']');
+            port = int.Parse(hostPort.Substring(lastColon + 1));
 
             var sb = new StringBuilder();
             sb.AppendLine("  - name: " + RuleEngine.YamlQuote(name));
@@ -780,14 +833,17 @@ namespace ClaudeGuardStudio
             var q = ParseQuery(u.Query);
             name = string.IsNullOrEmpty(u.Fragment) ? ("Hy2-" + u.Host) : Uri.UnescapeDataString(u.Fragment.TrimStart('#'));
             string pwd = Uri.UnescapeDataString(u.UserInfo);
+            int hy2Port = u.Port > 0 ? u.Port : 443;
             var sb = new StringBuilder();
             sb.AppendLine("  - name: " + RuleEngine.YamlQuote(name));
             sb.AppendLine("    type: hysteria2");
             sb.AppendLine("    server: " + RuleEngine.YamlQuote(u.Host));
-            sb.AppendLine("    port: " + u.Port);
+            sb.AppendLine("    port: " + hy2Port);
             sb.AppendLine("    password: " + RuleEngine.YamlQuote(pwd));
             if (q.ContainsKey("sni")) sb.AppendLine("    sni: " + RuleEngine.YamlQuote(q["sni"]));
             if (q.ContainsKey("insecure") && q["insecure"] == "1") sb.AppendLine("    skip-cert-verify: true");
+            if (q.ContainsKey("obfs") && !string.IsNullOrEmpty(q["obfs"])) sb.AppendLine("    obfs: " + RuleEngine.YamlQuote(q["obfs"]));
+            if (q.ContainsKey("obfs-password") && !string.IsNullOrEmpty(q["obfs-password"])) sb.AppendLine("    obfs-password: " + RuleEngine.YamlQuote(q["obfs-password"]));
             if (q.ContainsKey("mport")) sb.AppendLine("    ports: " + RuleEngine.YamlQuote(q["mport"]));
             return sb.ToString().TrimEnd();
         }

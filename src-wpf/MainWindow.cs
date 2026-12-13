@@ -131,6 +131,7 @@ namespace ClaudeGuardStudio
 
         private DispatcherTimer clockTimer;
         private DispatcherTimer killSwitchTimer;
+        private DispatcherTimer scoreAnimTimer;
         private WinForms.NotifyIcon trayIcon;
         private AppleTrayMenuWindow activeTrayMenu;
 
@@ -466,7 +467,7 @@ namespace ClaudeGuardStudio
             chkSyncCliEnv = new CheckBox
             {
                 Style = (Style)FindResource("ToggleSwitch"),
-                IsChecked = true,
+                IsChecked = false,
                 Margin = new Thickness(0, 0, 0, 9),
                 Content = new TextBlock { Text = "同步终端代理", FontSize = 11.5, Foreground = BrushOf("#3A3A3C") }
             };
@@ -1071,6 +1072,11 @@ namespace ClaudeGuardStudio
                     };
                     bDel.Click += async (s, e) =>
                     {
+                        bool yes = await modal.ShowConfirmAsync(
+                            "删除订阅",
+                            "确认删除订阅「" + captured.Name + "」？此操作不可撤销。",
+                            "确认删除", "取消", true);
+                        if (!yes) return;
                         string err;
                         if (SubscriptionManager.DeleteSubscription(captured.Id, out err))
                         {
@@ -1717,24 +1723,28 @@ namespace ClaudeGuardStudio
 
         private void AnimateScoreRing(int targetScore, Color strokeColor)
         {
+            if (scoreAnimTimer != null)
+            {
+                scoreAnimTimer.Stop();
+                scoreAnimTimer = null;
+            }
             scoreArcPath.Stroke = new SolidColorBrush(strokeColor);
             double startScore = currentDisplayedScore;
             currentDisplayedScore = targetScore;
             int frames = 22;
             int step = 0;
-            var animTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-            animTimer.Tick += (s, e) =>
+            scoreAnimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            scoreAnimTimer.Tick += (s, e) =>
             {
                 step++;
                 double t = Math.Min(1.0, (double)step / frames);
-                // Cubic ease-out
                 double eased = 1.0 - Math.Pow(1.0 - t, 3);
                 double cur = startScore + (targetScore - startScore) * eased;
                 txtScoreNum.Text = ((int)Math.Round(cur)).ToString();
                 scoreArcPath.Data = BuildArcGeometry(46, 46, 42, Math.Max(4, cur) / 100.0 * 359.5);
-                if (step >= frames) animTimer.Stop();
+                if (step >= frames && scoreAnimTimer != null) { scoreAnimTimer.Stop(); scoreAnimTimer = null; }
             };
-            animTimer.Start();
+            scoreAnimTimer.Start();
         }
 
         private void UpdateAuditRowUI(CheckResult res)
@@ -2506,7 +2516,19 @@ namespace ClaudeGuardStudio
             allowRealExit = true;
             try { if (clockTimer != null) clockTimer.Stop(); } catch { }
             try { if (killSwitchTimer != null) killSwitchTimer.Stop(); } catch { }
+            try { if (scoreAnimTimer != null) scoreAnimTimer.Stop(); } catch { }
             CoreManager.StopBuiltInVpn();
+            // Clean up dangling local proxy env vars if we set them so CLI tools don't break after exit (fixes X2)
+            try
+            {
+                string hp = Environment.GetEnvironmentVariable("HTTP_PROXY", EnvironmentVariableTarget.User);
+                if (!string.IsNullOrEmpty(hp) && hp.IndexOf("127.0.0.1:" + CoreManager.MixedPort, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    Environment.SetEnvironmentVariable("HTTP_PROXY", null, EnvironmentVariableTarget.User);
+                    Environment.SetEnvironmentVariable("HTTPS_PROXY", null, EnvironmentVariableTarget.User);
+                }
+            }
+            catch { }
             if (trayIcon != null)
             {
                 try { trayIcon.Visible = false; trayIcon.Dispose(); } catch { }

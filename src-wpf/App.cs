@@ -5,6 +5,12 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Markup;
 
+[assembly: AssemblyTitle("Claude Guard")]
+[assembly: AssemblyProduct("Claude Guard")]
+[assembly: AssemblyDescription("Standalone US AI Environment & Claude Safe Launcher")]
+[assembly: AssemblyVersion("3.0.0.0")]
+[assembly: AssemblyFileVersion("3.0.0.0")]
+
 namespace ClaudeGuardStudio
 {
     public class StudioApp : Application
@@ -25,6 +31,7 @@ namespace ClaudeGuardStudio
                 }).GetAwaiter().GetResult();
                 sw.Stop();
                 string report = "TOTAL_MS=" + sw.ElapsedMilliseconds + "\r\n" + string.Join("\r\n", lines);
+                Directory.CreateDirectory(AuditEngine.DataDir);
                 File.WriteAllText(Path.Combine(AuditEngine.DataDir, "selftest.txt"), report, System.Text.Encoding.UTF8);
                 return;
             }
