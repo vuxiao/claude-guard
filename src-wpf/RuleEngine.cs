@@ -73,7 +73,7 @@ namespace ClaudeGuardStudio
         {
             "DOMAIN-SUFFIX,gs-loc.apple.com,REJECT",
             "DOMAIN-SUFFIX,gs-loc-cn.apple.com,REJECT",
-            "DOMAIN-KEYWORD,stun.,REJECT",
+            "DOMAIN-REGEX,^stun\\.,REJECT",
             "DOMAIN-SUFFIX,cloudflareinsights.com,REJECT",
             "DOMAIN-SUFFIX,dns.alidns.com,REJECT",
             "DOMAIN-SUFFIX,doh.pub,REJECT",
@@ -221,6 +221,13 @@ namespace ClaudeGuardStudio
             @"^(DOMAIN|DOMAIN-SUFFIX|DOMAIN-KEYWORD|DOMAIN-REGEX|IP-CIDR|IP-CIDR6|GEOIP|DST-PORT|SRC-PORT|PROCESS-NAME|RULE-SET|AND|OR|NOT),.+,.+$",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+        private static readonly HashSet<string> AllowedRuleTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "DIRECT", "REJECT",
+            GroupAiMain, GroupClaude, GroupOpenAi, GroupGeminiAgy, GroupGrok,
+            GroupCodingAi, GroupFinance, GroupGlobal, GroupUsPool
+        };
+
         public static bool ValidateCustomRules(string content, out string error)
         {
             error = "";
@@ -239,6 +246,28 @@ namespace ClaudeGuardStudio
                 {
                     error = string.Format("第 {0} 行规则格式无效：{1}（示例：DOMAIN-SUFFIX,example.com,Claude 专属）", i + 1, s);
                     return false;
+                }
+                // SEC-16: Validate target policy and prevent routing Claude watched domains to DIRECT
+                var parts = s.Split(',');
+                string target = parts[parts.Length - 1].Trim();
+                if (string.Equals(target, "no-resolve", StringComparison.OrdinalIgnoreCase) && parts.Length >= 3)
+                    target = parts[parts.Length - 2].Trim();
+                if (!AllowedRuleTargets.Contains(target))
+                {
+                    error = string.Format("第 {0} 行目标策略无效：{1}（仅允许 DIRECT / REJECT 或内置策略组名）", i + 1, target);
+                    return false;
+                }
+                if (parts.Length >= 2 && !string.Equals(target, GroupClaude, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(target, GroupAiMain, StringComparison.OrdinalIgnoreCase))
+                {
+                    string val = parts[1].Trim().ToLowerInvariant();
+                    bool hitsClaude = PinnedClaudeDomains.Any(d => val == d || val.EndsWith("." + d)) ||
+                                      ClaudeExtraDomains.Any(d => val == d || val.EndsWith("." + d));
+                    if (hitsClaude)
+                    {
+                        error = string.Format("第 {0} 行禁止将 Claude 核心域名（{1}）路由到 {2}（防泄露保护）", i + 1, val, target);
+                        return false;
+                    }
                 }
             }
             return true;
@@ -281,11 +310,11 @@ namespace ClaudeGuardStudio
         }
 
         private static readonly Regex UsNodeRegex = new Regex(
-            @"(美国|美西|美东|硅谷|圣何塞|洛杉矶|西雅图|纽约|芝加哥|达拉斯|凤凰城|俄勒冈|🇺🇸|\bUS\b|\bUSA\b|United\s*States|San\s*Jose|Los\s*Angeles|California|Seattle|New\s*York|Dallas|Oregon|Phoenix)",
+            @"(美国|美國|美西|美东|美東|硅谷|圣何塞|聖何塞|洛杉矶|洛杉磯|西雅图|西雅圖|纽约|紐約|芝加哥|达拉斯|達拉斯|凤凰城|鳳凰城|俄勒冈|俄勒岡|华盛顿|邁阿密|迈阿密|亚特兰大|丹佛|拉斯维加斯|🇺🇸|(?<![A-Za-z])US(?![A-Za-z])|\bUSA\b|United\s*States|San\s*Jose|Los\s*Angeles|Silicon\s*Valley|California|Seattle|New\s*York|Chicago|Virginia|Ashburn|Miami|Atlanta|Denver|Las\s*Vegas|Washington|Dallas|Oregon|Phoenix)",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex NonUsAmericaRegex = new Regex(
-            @"(South\s*America|Latin\s*America|南美|拉美)",
+            @"(South\s*America|Latin\s*America|南美|拉美|(?:HK|SG|JP|TW|KR|香港|新加坡|日本|台湾|韓國)\s*[-–—→>]\s*(?:US|美国|美國))",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         public static bool IsUsNodeName(string name)
@@ -374,14 +403,14 @@ namespace ClaudeGuardStudio
             sb.AppendLine(rawProxiesBlock.TrimEnd());
             sb.AppendLine();
 
-            // 3. Smart Proxy Groups (AI Main + Granular Claude / GPT / Gemini+Antigravity / Grok / Coding / Finance / Global)
+            // 3. Smart Proxy Groups (SEC-06: Fail-Closed! NEVER fall back to DIRECT or non-US nodes silently)
             var usNodes = proxyNames.Where(IsUsNodeName).ToList();
             var otherNodes = proxyNames.Where(n => !IsUsNodeName(n)).ToList();
             var ordered = new List<string>();
             foreach (var n in usNodes) ordered.Add(n);
             foreach (var n in otherNodes) ordered.Add(n);
-            if (ordered.Count == 0) ordered.Add("DIRECT");
-            var usPool = usNodes.Count > 0 ? usNodes : ordered;
+            if (ordered.Count == 0) ordered.Add("REJECT");
+            var usPool = usNodes.Count > 0 ? usNodes : new List<string> { "REJECT" };
 
             sb.AppendLine("proxy-groups:");
             AppendSelectGroup(sb, GroupAiMain, ordered, new string[] { GroupUsPool });
@@ -425,9 +454,15 @@ namespace ClaudeGuardStudio
                 sb.AppendLine();
             }
 
-            // 5. Complete Granular 2026 Rules
+            // 5. Complete Granular 2026 Rules (BUG-25: LAN DIRECT before UDP/443 REJECT; SEC-16: CustomRules AFTER security rules!)
             sb.AppendLine("rules:");
-            // Hard protocol-level blockers at absolute top (forces pure TCP TLS 1.3, blocks QUIC UDP/443, IPv6 & DoT)
+            // LAN Private IPs DIRECT first so LAN services / local QUIC are never blocked
+            sb.AppendLine("  - \"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\"");
+            sb.AppendLine("  - \"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\"");
+            sb.AppendLine("  - \"IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\"");
+            sb.AppendLine("  - \"IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\"");
+            sb.AppendLine("  - \"IP-CIDR,100.64.0.0/10,DIRECT,no-resolve\"");
+            // Hard protocol-level blockers (forces pure TCP TLS 1.3, blocks public QUIC UDP/443, IPv6 & DoT)
             foreach (var hr in TopHardRejectRules)
                 sb.AppendLine("  - " + YamlQuote(hr));
             // Audit probe domains pinned to GroupClaude so health checks measure Claude's exact exit
@@ -439,22 +474,22 @@ namespace ClaudeGuardStudio
             foreach (var p in PinnedStunPorts)
                 sb.AppendLine("  - " + YamlQuote("DST-PORT," + p + "," + GroupAiMain));
 
-            // User custom rules
-            foreach (var cr in LoadCustomRules())
-                sb.AppendLine("  - " + YamlQuote(cr));
-
-            // Anti-leak REJECT rules
+            // Anti-leak REJECT rules (pinned BEFORE custom rules!)
             foreach (var r in AntiLeakRejectRules)
                 sb.AppendLine("  - " + YamlQuote(r));
+
+            // Claude extra + official MRS (pinned BEFORE custom rules so custom rules cannot override Claude!)
+            foreach (var d in ClaudeExtraDomains)
+                sb.AppendLine("  - " + YamlQuote("DOMAIN-SUFFIX," + d + "," + GroupClaude));
+            if (hasAnthMrs) sb.AppendLine("  - " + YamlQuote("RULE-SET,mrs_anthropic," + GroupClaude));
+
+            // User custom rules (safe position: after all security & Claude pinned rules)
+            foreach (var cr in LoadCustomRules())
+                sb.AppendLine("  - " + YamlQuote(cr));
 
             // Finance anti-risk
             foreach (var d in FinanceDomains)
                 sb.AppendLine("  - " + YamlQuote("DOMAIN-SUFFIX," + d + "," + GroupFinance));
-
-            // Claude extra + official MRS
-            foreach (var d in ClaudeExtraDomains)
-                sb.AppendLine("  - " + YamlQuote("DOMAIN-SUFFIX," + d + "," + GroupClaude));
-            if (hasAnthMrs) sb.AppendLine("  - " + YamlQuote("RULE-SET,mrs_anthropic," + GroupClaude));
 
             // OpenAI / ChatGPT / Sora + official MRS
             foreach (var d in OpenAiDomains)
@@ -488,13 +523,6 @@ namespace ClaudeGuardStudio
             // Global services
             foreach (var d in GlobalProxyDomains)
                 sb.AppendLine("  - " + YamlQuote("DOMAIN-SUFFIX," + d + "," + GroupGlobal));
-
-            // LAN Private IPs DIRECT
-            sb.AppendLine("  - \"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\"");
-            sb.AppendLine("  - \"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\"");
-            sb.AppendLine("  - \"IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\"");
-            sb.AppendLine("  - \"IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\"");
-            sb.AppendLine("  - \"IP-CIDR,100.64.0.0/10,DIRECT,no-resolve\"");
 
             // CN Direct domains + Official CN MRS
             foreach (var d in DirectCnDomains)
@@ -547,10 +575,23 @@ namespace ClaudeGuardStudio
                     case '\n': sb.Append("\\n"); break;
                     case '\t': sb.Append("\\t"); break;
                     default:
-                        if (c < 0x20 || c == 0x7F)
+                        if (char.IsSurrogate(c))
+                        {
+                            // Preserve valid surrogate pairs (e.g. emoji flags 🇺🇸), skip unpaired surrogates (SEC-24)
+                            if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                            {
+                                sb.Append(c);
+                                sb.Append(s[++i]);
+                            }
+                        }
+                        else if (c < 0x20 || c == 0x7F || (c >= 0x80 && c <= 0x9F) || c == '\u2028' || c == '\u2029')
+                        {
                             sb.AppendFormat("\\u{0:X4}", (int)c);
+                        }
                         else
+                        {
                             sb.Append(c);
+                        }
                         break;
                 }
             }

@@ -120,19 +120,33 @@ namespace ClaudeGuardStudio
 
                 var priorityNames = new List<string>();
                 var otherNames = new List<string>();
-                foreach (var kv in proxies)
+                // BUG-22: Preserve GLOBAL.all ordering and include Selector / URLTest / Fallback groups
+                var orderedKeys = new List<string>();
+                if (proxies.ContainsKey("GLOBAL") && proxies["GLOBAL"] is Dictionary<string, object>)
                 {
-                    var d = kv.Value as Dictionary<string, object>;
+                    var gd = (Dictionary<string, object>)proxies["GLOBAL"];
+                    var gall = gd.ContainsKey("all") ? gd["all"] as System.Collections.ArrayList : null;
+                    if (gall != null)
+                        foreach (var item in gall) if (item != null) orderedKeys.Add(item.ToString());
+                }
+                foreach (var k in proxies.Keys)
+                    if (!orderedKeys.Contains(k)) orderedKeys.Add(k);
+
+                foreach (var key in orderedKeys)
+                {
+                    if (!proxies.ContainsKey(key) || key == "GLOBAL") continue;
+                    var d = proxies[key] as Dictionary<string, object>;
                     if (d == null) continue;
                     string t = GetStr(d, "type");
-                    if (t == "Selector" && kv.Key != "GLOBAL")
+                    if (t == "Selector" || t == "URLTest" || t == "Fallback")
                     {
-                        if (kv.Key.IndexOf("Claude", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            kv.Key.IndexOf("AI", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            kv.Key.IndexOf("美区", StringComparison.OrdinalIgnoreCase) >= 0)
-                            priorityNames.Add(kv.Key);
+                        if (key == RuleEngine.GroupAiMain || key == RuleEngine.GroupClaude ||
+                            key.IndexOf("Claude", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            key.IndexOf("AI", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            key.IndexOf("美区", StringComparison.OrdinalIgnoreCase) >= 0)
+                            priorityNames.Add(key);
                         else
-                            otherNames.Add(kv.Key);
+                            otherNames.Add(key);
                     }
                 }
                 priorityNames.AddRange(otherNames);

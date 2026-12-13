@@ -53,6 +53,7 @@ namespace ClaudeGuardStudio
         private static Process builtInProcess = null;
         private static bool builtInRunningCached = false;
         private static volatile bool intentionalStop = false;
+        private static volatile bool coreStartupComplete = false;
         private static DateTime lastProcProbe = DateTime.MinValue;
         private static CancellationTokenSource trafficCts = null;
         private static string cachedSecret = null;
@@ -180,24 +181,27 @@ namespace ClaudeGuardStudio
                         if (onProgress != null) { try { onProgress(msg, pct); } catch { } }
                     };
 
-                    // 1. Download mihomo.exe if missing
+                    // 1. Download mihomo.exe if missing (SEC-01: OFFICIAL github.com ONLY, NEVER third-party mirrors for executables!)
                     if (!IsCoreBinaryPresent())
                     {
-                        report("正在获取最新 Mihomo 内核版本信息...", 8);
+                        report("正在从 MetaCubeX 官方源获取 Mihomo 内核...", 8);
                         string zipUrl = await ResolveMihomoZipUrlAsync().ConfigureAwait(false);
+                        if (!zipUrl.StartsWith("https://github.com/MetaCubeX/mihomo/releases/", StringComparison.OrdinalIgnoreCase))
+                            return Tuple.Create(false, "安全策略拒绝非 MetaCubeX 官方地址的内核下载：" + zipUrl);
+
                         string tmpZip = Path.Combine(CoreDir, "mihomo-download.zip.tmp");
                         try
                         {
-                            report("正在下载 Mihomo 内核（自动适配直连/国内镜像）...", 15);
+                            report("正在从 GitHub 官方源安全下载 Mihomo 内核...", 15);
                             bool dlOk = await DownloadWithMirrorsAsync(zipUrl, tmpZip, p =>
                             {
                                 report("正在下载 Mihomo 内核... " + p + "%", 15 + (int)(p * 0.45));
-                            }).ConfigureAwait(false);
+                            }, false).ConfigureAwait(false);
 
                             if (!dlOk)
-                                return Tuple.Create(false, "自动下载 Mihomo 内核失败，请检查网络或代理设置后重试。");
+                                return Tuple.Create(false, "从 GitHub 官方源下载 Mihomo 内核失败，请检查网络连接或先开启本地代理后重试。");
 
-                            report("正在解压 Mihomo 内核...", 62);
+                            report("正在解压并校验 Mihomo 内核...", 62);
                             bool extracted = false;
                             using (var archive = ZipFile.OpenRead(tmpZip))
                             {
@@ -207,17 +211,18 @@ namespace ClaudeGuardStudio
                                     {
                                         string tmpExe = CoreExe + ".tmp";
                                         entry.ExtractToFile(tmpExe, true);
-                                        if (File.Exists(CoreExe)) File.Delete(CoreExe);
-                                        File.Move(tmpExe, CoreExe);
+                                        if (File.Exists(CoreExe))
+                                            File.Replace(tmpExe, CoreExe, null);
+                                        else
+                                            File.Move(tmpExe, CoreExe);
                                         extracted = true;
                                         break;
                                     }
                                 }
                             }
                             if (!extracted || !IsCoreBinaryPresent())
-                                return Tuple.Create(false, "内核压缩包中未找到 mihomo.exe");
+                                return Tuple.Create(false, "内核压缩包中未找到有效的 mihomo.exe");
 
-                            // Pin fresh SHA-256
                             string hash = SecurityHelpers.ComputeFileSha256(CoreExe);
                             if (!string.IsNullOrEmpty(hash))
                                 SecurityHelpers.AtomicWriteAllText(CoreHashFile, hash);
@@ -228,12 +233,10 @@ namespace ClaudeGuardStudio
                         }
                     }
 
-                    // 2. Download GeoData & MRS Rulesets
+                    // 2. Download Country.mmdb & MRS Rulesets (BUG-26: removed unused ~20MB geoip.dat/geosite.dat; mirrors allowed for data assets only)
                     var assetList = new List<Tuple<string, string, string>>
                     {
                         Tuple.Create("Country.mmdb", Path.Combine(CoreDir, "Country.mmdb"), "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb"),
-                        Tuple.Create("geoip.dat", Path.Combine(CoreDir, "geoip.dat"), "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat"),
-                        Tuple.Create("geosite.dat", Path.Combine(CoreDir, "geosite.dat"), "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat"),
                         Tuple.Create("anthropic.mrs", Path.Combine(RuleEngine.RulesetDir, "anthropic.mrs"), "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/anthropic.mrs"),
                         Tuple.Create("openai.mrs", Path.Combine(RuleEngine.RulesetDir, "openai.mrs"), "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/openai.mrs"),
                         Tuple.Create("gemini.mrs", Path.Combine(RuleEngine.RulesetDir, "gemini.mrs"), "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/google-gemini.mrs"),
@@ -245,33 +248,41 @@ namespace ClaudeGuardStudio
                     };
 
                     var missing = assetList.Where(a => !File.Exists(a.Item2) || new FileInfo(a.Item2).Length < 100).ToList();
+                    var failedAssets = new List<string>();
                     int done = 0;
                     foreach (var item in missing)
                     {
                         int pct = 65 + (int)((done * 33.0) / Math.Max(1, missing.Count));
                         report("正在下载规则与地理库：" + item.Item1 + " (" + (done + 1) + "/" + missing.Count + ")", pct);
                         string tmpFile = item.Item2 + ".tmp";
-                        bool ok = await DownloadWithMirrorsAsync(item.Item3, tmpFile, null).ConfigureAwait(false);
+                        bool ok = await DownloadWithMirrorsAsync(item.Item3, tmpFile, null, true).ConfigureAwait(false);
                         if (ok && File.Exists(tmpFile) && new FileInfo(tmpFile).Length > 100)
                         {
                             try
                             {
-                                if (File.Exists(item.Item2)) File.Delete(item.Item2);
-                                File.Move(tmpFile, item.Item2);
+                                if (File.Exists(item.Item2)) File.Replace(tmpFile, item.Item2, null);
+                                else File.Move(tmpFile, item.Item2);
                             }
-                            catch { }
+                            catch (Exception ex)
+                            {
+                                SecurityHelpers.LogError("CoreManager.MoveAsset", ex);
+                                failedAssets.Add(item.Item1);
+                            }
                         }
                         else
                         {
                             try { if (File.Exists(tmpFile)) File.Delete(tmpFile); } catch { }
+                            failedAssets.Add(item.Item1);
                         }
                         done++;
                     }
 
-                    report("内核与美区规则库初始化完成", 100);
+                    report("内核与规则库初始化检查完成", 100);
                     if (!IsCoreBinaryPresent())
                         return Tuple.Create(false, "内核文件未就绪");
-                    return Tuple.Create(true, "已自动下载并配置 Mihomo 内核与全部 AI/CN 规则库");
+                    if (failedAssets.Count > 0)
+                        return Tuple.Create(false, "部分规则/地理库下载失败（" + string.Join(", ", failedAssets.ToArray()) + "），请重试");
+                    return Tuple.Create(true, "已安全下载并配置 Mihomo 内核与全部 AI/CN 规则库");
                 }
                 catch (Exception ex)
                 {
@@ -340,31 +351,33 @@ namespace ClaudeGuardStudio
             return new HttpClientHandler { UseProxy = true };
         }
 
-        private static async Task<bool> DownloadWithMirrorsAsync(string githubUrl, string destPath, Action<int> onPercent)
+        private static async Task<bool> DownloadWithMirrorsAsync(string githubUrl, string destPath, Action<int> onPercent, bool allowMirrors)
         {
-            foreach (var prefix in MirrorPrefixes)
+            string[] prefixes = allowMirrors ? MirrorPrefixes : new string[] { "" };
+            foreach (var prefix in prefixes)
             {
                 string url = string.IsNullOrEmpty(prefix) ? githubUrl : (prefix + githubUrl);
                 try
                 {
                     using (var handler = BuildBootstrapHttpHandler())
-                    using (var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(45) })
+                    using (var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(90) })
+                    using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90)))
                     {
-                        http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "ClaudeGuard/3.0");
-                        using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
+                        http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "ClaudeGuard/3.1");
+                        using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false))
                         {
                             if (!resp.IsSuccessStatusCode) continue;
                             long? total = resp.Content.Headers.ContentLength;
+                            long readTotal = 0;
                             using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
                             using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, true))
                             {
                                 byte[] buf = new byte[65536];
-                                long readTotal = 0;
                                 int lastPct = -1;
                                 int n;
-                                while ((n = await src.ReadAsync(buf, 0, buf.Length).ConfigureAwait(false)) > 0)
+                                while ((n = await src.ReadAsync(buf, 0, buf.Length, cts.Token).ConfigureAwait(false)) > 0)
                                 {
-                                    await fs.WriteAsync(buf, 0, n).ConfigureAwait(false);
+                                    await fs.WriteAsync(buf, 0, n, cts.Token).ConfigureAwait(false);
                                     readTotal += n;
                                     if (onPercent != null && total.HasValue && total.Value > 0)
                                     {
@@ -372,6 +385,11 @@ namespace ClaudeGuardStudio
                                         if (pct != lastPct) { lastPct = pct; onPercent(pct); }
                                     }
                                 }
+                            }
+                            if (total.HasValue && total.Value > 0 && readTotal != total.Value)
+                            {
+                                try { File.Delete(destPath); } catch { }
+                                continue;
                             }
                             if (File.Exists(destPath) && new FileInfo(destPath).Length > 0)
                                 return true;
@@ -449,7 +467,7 @@ namespace ClaudeGuardStudio
                         if (ReferenceEquals(builtInProcess, p))
                         {
                             builtInRunningCached = false;
-                            unexpected = !intentionalStop;
+                            unexpected = coreStartupComplete && !intentionalStop;
                         }
                     }
                     if (unexpected)
@@ -574,6 +592,7 @@ namespace ClaudeGuardStudio
                         };
 
                         intentionalStop = false;
+                        coreStartupComplete = false;
                         p.Start();
                         SecurityHelpers.AttachChildToKillOnCloseJob(p);
                         lock (stateLock) { AttachManagedProcess(p); }
@@ -606,6 +625,7 @@ namespace ClaudeGuardStudio
                             return Tuple.Create(false, string.Format("内置 VPN 启动超时（端口 {0}/{1} 未就绪），详见 data\\logs\\mihomo.log", MixedPort, ApiPort));
                         }
 
+                        coreStartupComplete = true;
                         await Task.Delay(400).ConfigureAwait(false);
                         return Tuple.Create(true, "已连上内置美国 VPN（ClaudeGuardTUN 零泄露接管）");
                     }
@@ -635,8 +655,9 @@ namespace ClaudeGuardStudio
                 bool hasSec  = txt.IndexOf(curSecret, StringComparison.Ordinal) >= 0;
                 if (hasPort && hasCtrl && hasSec) return;
 
+                string savedMode = AccountManager.GetRoutingMode();
                 string err;
-                if (SubscriptionManager.RebuildActiveCoreConfig("rule", out err))
+                if (SubscriptionManager.RebuildActiveCoreConfig(savedMode, out err))
                     return;
 
                 // Fallback: extract proxies directly from existing CoreConfig and rebuild in-place
@@ -644,7 +665,7 @@ namespace ClaudeGuardStudio
                 List<string> names;
                 if (SubscriptionManager.ExtractClashProxiesBlock(txt, out proxiesBlock, out names) && names.Count > 0)
                 {
-                    string rebuilt = RuleEngine.BuildStandaloneConfig(proxiesBlock, names, "rule");
+                    string rebuilt = RuleEngine.BuildStandaloneConfig(proxiesBlock, names, savedMode);
                     if (SubscriptionManager.ValidateConfigWithMihomo(rebuilt, out err))
                         SecurityHelpers.AtomicWriteAllText(CoreConfig, rebuilt);
                 }

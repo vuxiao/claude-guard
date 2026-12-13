@@ -692,10 +692,10 @@ namespace ClaudeGuardStudio
                 {
                     if (ni.OperationalStatus != OperationalStatus.Up) continue;
                     string name = (ni.Name ?? "") + " " + (ni.Description ?? "");
+                    // BUG-06: Do NOT match generic Wintun (false-positives on WireGuard); require ClaudeGuardTUN/Mihomo/Meta Tunnel or 198.18.x.x
                     if (name.IndexOf("ClaudeGuardTUN", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         name.IndexOf("Mihomo", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        name.IndexOf("Meta Tunnel", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        name.IndexOf("Wintun", StringComparison.OrdinalIgnoreCase) >= 0)
+                        name.IndexOf("Meta Tunnel", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         tunFound = true;
                         break;
@@ -733,7 +733,8 @@ namespace ClaudeGuardStudio
         }
 
         /// <summary>
-        /// Zero-external-traffic instant local checks (~15ms total) for continuous 2s real-time audit sync.
+        /// Zero-external-traffic instant local checks (~10ms total) for continuous 2s real-time audit sync.
+        /// (BUG-31: Excludes /rules JSON download from 2s loop; /rules is verified on full audit &amp; reload.)
         /// </summary>
         public static async Task<List<CheckResult>> RunLocalLiveChecksAsync(AuditSnapshot snap)
         {
@@ -743,15 +744,14 @@ namespace ClaudeGuardStudio
             var tTz       = CheckTimezoneAsync();
             var tLocale   = CheckLocaleAsync();
             var tIpv6     = CheckIpv6Async();
-            var tRules    = CheckClashRulesAsync();
             var tProxySig = tTun.ContinueWith(t => CheckProxySignatureStealth(snap));
             var tAuth     = CheckAuthHygieneAsync();
 
-            await Task.WhenAll(tProxy, tTun, tTz, tLocale, tIpv6, tRules, tProxySig, tAuth).ConfigureAwait(false);
+            await Task.WhenAll(tProxy, tTun, tTz, tLocale, tIpv6, tProxySig, tAuth).ConfigureAwait(false);
             return new List<CheckResult>
             {
                 tProxy.Result, tTun.Result, tTz.Result, tLocale.Result,
-                tIpv6.Result, tRules.Result, tProxySig.Result, tAuth.Result
+                tIpv6.Result, tProxySig.Result, tAuth.Result
             };
         }
 

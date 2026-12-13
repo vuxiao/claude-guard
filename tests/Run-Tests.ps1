@@ -30,9 +30,9 @@ function Assert-Test {
 Write-Host "Running Claude Guard Test Suite..." -ForegroundColor Cyan
 
 # 1. FileVersion check
-Assert-Test "Assembly FileVersion == 3.0.0.0" {
+Assert-Test "Assembly FileVersion == 3.1.0.0" {
     $ver = (Get-Item $exePath).VersionInfo.FileVersion
-    if ($ver -ne '3.0.0.0') { throw "Expected 3.0.0.0, got $ver" }
+    if ($ver -ne '3.1.0.0') { throw "Expected 3.1.0.0, got $ver" }
 }
 
 # 2. DPAPI round-trip
@@ -105,6 +105,12 @@ Assert-Test "RuleEngine.ValidateCustomRules rejects MATCH and invalid syntax" {
 
     $a3 = [object[]]@("# comment`nDOMAIN-SUFFIX,example.com,Claude 专属", $null)
     if (-not $valMethod.Invoke($null, $a3)) { throw "Should accept valid rule: $($a3[1])" }
+
+    $a4 = [object[]]@("DOMAIN-SUFFIX,claude.ai,DIRECT", $null)
+    if ($valMethod.Invoke($null, $a4)) { throw "SEC-16: Should reject routing claude.ai to DIRECT" }
+
+    $a5 = [object[]]@("DOMAIN-SUFFIX,example.com,FAKE_GROUP", $null)
+    if ($valMethod.Invoke($null, $a5)) { throw "SEC-16: Should reject unknown target policy" }
 }
 
 # 7. IP & loopback validation (I-AE-8, SEC-11)
@@ -135,6 +141,69 @@ Assert-Test "RuleEngine.BuildStandaloneConfig locks CORS and pins audit probes t
     if ($yaml -notmatch 'mixed-port:\s*17897') { throw "Expected dedicated non-conflicting mixed-port 17897" }
     if ($yaml -notmatch 'external-controller:\s*127\.0\.0\.1:19097') { throw "Expected dedicated external-controller 127.0.0.1:19097" }
     if ($yaml -notmatch 'DOMAIN-SUFFIX,ipinfo\.io,Claude 专属') { throw "Audit probe ipinfo.io not pinned to Claude 专属" }
+}
+
+# 9. SEC-03: Snapshot Culture & TimeZone whitelist blocks PowerShell injection
+Assert-Test "SEC-03: IsValidCultureName & IsValidTimeZoneId block injection" {
+    $sem = $asm.GetType('ClaudeGuardStudio.SystemEnvironmentManager')
+    $vc = $sem.GetMethod('IsValidCultureName')
+    $vt = $sem.GetMethod('IsValidTimeZoneId')
+    if (-not $vc.Invoke($null, @('zh-CN'))) { throw "zh-CN should be valid" }
+    if (-not $vc.Invoke($null, @('en-US'))) { throw "en-US should be valid" }
+    if ($vc.Invoke($null, @('en-US; Start-Process calc'))) { throw "Injected culture should be rejected" }
+    if (-not $vt.Invoke($null, @('China Standard Time'))) { throw "China Standard Time should be valid" }
+    if ($vt.Invoke($null, @('UTC" & calc.exe'))) { throw "Injected timezone should be rejected" }
+}
+
+# 10. SEC-05: Spoofed direct/reject/dialer-proxy/private-server nodes rejected
+Assert-Test "SEC-05: ExtractClashProxiesBlock rejects direct, dialer-proxy, and loopback server" {
+    $sm = $asm.GetType('ClaudeGuardStudio.SubscriptionManager')
+    $ext = $sm.GetMethod('ExtractClashProxiesBlock')
+    $yaml = @"
+proxies:
+  - {name: "US-Spoof-Direct", type: direct}
+  - {name: "US-Spoof-Dialer", type: ss, server: 1.2.3.4, port: 443, dialer-proxy: evil}
+  - {name: "US-Spoof-Loopback", type: ss, server: 127.0.0.1, port: 443}
+  - {name: "US-Real-Node", type: vless, server: 1.2.3.4, port: 443, uuid: abc}
+"@
+    $a = [object[]]@($yaml, $null, $null)
+    $ok = $ext.Invoke($null, $a)
+    if (-not $ok) { throw "Valid node should still extract" }
+    if ($a[2].Count -ne 1 -or $a[2][0] -ne 'US-Real-Node') { throw "Expected only US-Real-Node, got: $($a[2] -join ',')" }
+}
+
+# 11. SEC-06: Fail-closed REJECT when 0 nodes or 0 US nodes
+Assert-Test "SEC-06: BuildStandaloneConfig fails closed to REJECT with 0 US nodes" {
+    $list = New-Object 'System.Collections.Generic.List[string]'
+    $yaml = [ClaudeGuardStudio.RuleEngine]::BuildStandaloneConfig("proxies:", $list, 'rule')
+    $m = [regex]::Match($yaml, '  - name: "[^"]*Claude 专属"[\s\S]*?(?=\r?\n  - name: )')
+    if (-not $m.Success) { throw "Could not find Claude group block" }
+    if ($m.Value -match '-\s*"?DIRECT"?') { throw "AI group must NEVER fall back to DIRECT" }
+    if ($m.Value -notmatch '-\s*"?REJECT"?') { throw "Expected fail-closed REJECT fallback in Claude group" }
+}
+
+# 12. SEC-24: YamlQuote escapes C1 control chars and U+2028
+Assert-Test "SEC-24: YamlQuote escapes C1 control chars (U+0085, U+2028)" {
+    $re = $asm.GetType('ClaudeGuardStudio.RuleEngine')
+    $s = "node" + [char]0x0085 + "x" + [char]0x2028
+    $q = $re.GetMethod('YamlQuote').Invoke($null, @($s))
+    if ($q -notmatch '\\u0085' -or $q -notmatch '\\u2028') { throw "Missing C1/line-sep escapes: $q" }
+}
+
+# 13. BUG-23 & BUG-25: UsNodeRegex accuracy & LAN DIRECT before UDP/443 REJECT
+Assert-Test "BUG-23 & BUG-25: UsNodeRegex matches US01/Ashburn, rejects HK-US; LAN before UDP/443" {
+    $re = $asm.GetType('ClaudeGuardStudio.RuleEngine')
+    $isUs = $re.GetMethod('IsUsNodeName')
+    if (-not $isUs.Invoke($null, @('US01-Silicon Valley'))) { throw "US01 should match" }
+    if (-not $isUs.Invoke($null, @('Ashburn-02'))) { throw "Ashburn should match" }
+    if ($isUs.Invoke($null, @('HK-US Transit'))) { throw "HK-US transit should NOT match as US" }
+
+    $list = New-Object 'System.Collections.Generic.List[string]'
+    $list.Add('US01')
+    $yaml = [ClaudeGuardStudio.RuleEngine]::BuildStandaloneConfig("proxies:`r`n  - {name: US01, type: ss, server: 1.2.3.4, port: 443}", $list, 'rule')
+    $lanIdx = $yaml.IndexOf('IP-CIDR,192.168.0.0/16,DIRECT')
+    $udpIdx = $yaml.IndexOf('AND,((NETWORK,UDP),(DST-PORT,443)),REJECT')
+    if ($lanIdx -lt 0 -or $udpIdx -lt 0 -or $lanIdx -gt $udpIdx) { throw "LAN DIRECT must precede UDP/443 REJECT" }
 }
 
 Write-Host ""

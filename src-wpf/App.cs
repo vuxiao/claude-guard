@@ -8,8 +8,8 @@ using System.Windows.Markup;
 [assembly: AssemblyTitle("Claude Guard")]
 [assembly: AssemblyProduct("Claude Guard")]
 [assembly: AssemblyDescription("Standalone US AI Environment & Claude Safe Launcher")]
-[assembly: AssemblyVersion("3.0.0.0")]
-[assembly: AssemblyFileVersion("3.0.0.0")]
+[assembly: AssemblyVersion("3.1.0.0")]
+[assembly: AssemblyFileVersion("3.1.0.0")]
 
 namespace ClaudeGuardStudio
 {

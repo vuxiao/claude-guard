@@ -262,9 +262,10 @@ namespace ClaudeGuardStudio
                 using (var client = new TcpClient())
                 {
                     var connectTask = client.ConnectAsync(host, port);
+                    var unusedObs = connectTask.ContinueWith(t => { var _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
                     var delayTask = Task.Delay(timeoutMs);
                     var completed = await Task.WhenAny(connectTask, delayTask).ConfigureAwait(false);
-                    if (completed == connectTask && client.Connected) return true;
+                    if (completed == connectTask && !connectTask.IsFaulted && client.Connected) return true;
                 }
             }
             catch { }
@@ -305,7 +306,22 @@ namespace ClaudeGuardStudio
                     p.BeginErrorReadLine();
                     if (!p.WaitForExit(timeoutMs))
                     {
-                        try { p.Kill(); } catch { }
+                        try
+                        {
+                            using (var tk = Process.Start(new ProcessStartInfo
+                            {
+                                FileName = Sys32("taskkill.exe"),
+                                Arguments = "/T /F /PID " + p.Id,
+                                UseShellExecute = false,
+                                CreateNoWindow = true,
+                                WindowStyle = ProcessWindowStyle.Hidden
+                            }))
+                            {
+                                if (tk != null) tk.WaitForExit(1500);
+                            }
+                        }
+                        catch { }
+                        try { if (!p.HasExited) p.Kill(); } catch { }
                         stdout = sbOut.ToString().Trim();
                         stderr = "Process timed out after " + timeoutMs + "ms";
                         return false;
@@ -494,29 +510,8 @@ namespace ClaudeGuardStudio
                 if (hShellProc != IntPtr.Zero) CloseHandle(hShellProc);
             }
 
-            // Fallback to standard Process.Start if shell token drop failed
-            var psi = new ProcessStartInfo
-            {
-                FileName = exePath,
-                Arguments = arguments ?? "",
-                UseShellExecute = false
-            };
-            if (!string.IsNullOrEmpty(workDir) && Directory.Exists(workDir))
-                psi.WorkingDirectory = workDir;
-            if (envRemove != null)
-            {
-                foreach (var k in envRemove)
-                {
-                    if (psi.EnvironmentVariables.ContainsKey(k))
-                        psi.EnvironmentVariables.Remove(k);
-                }
-            }
-            if (envSet != null)
-            {
-                foreach (var kv in envSet)
-                    psi.EnvironmentVariables[kv.Key] = kv.Value;
-            }
-            using (Process.Start(psi)) { }
+            // SEC-10: NEVER silently fall back to elevated Process.Start!
+            LogError("SecurityHelpers.LaunchUnelevated", new InvalidOperationException("无法获取桌面 Shell 标准令牌，已拒绝以管理员身份启动: " + exePath));
             return false;
         }
 

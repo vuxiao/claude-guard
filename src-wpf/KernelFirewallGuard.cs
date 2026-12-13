@@ -54,7 +54,7 @@ namespace ClaudeGuardStudio
                 string winApps = @"C:\Program Files\WindowsApps";
                 if (Directory.Exists(winApps))
                 {
-                    var dirs = Directory.GetDirectories(winApps, "Claude_*_x64__pzs8sxrjxfjjc");
+                    var dirs = Directory.GetDirectories(winApps, "Claude_*__pzs8sxrjxfjjc");
                     Version bestVer = new Version(0, 0, 0, 0);
                     string bestDir = null;
                     foreach (var d in dirs)
@@ -130,9 +130,31 @@ namespace ClaudeGuardStudio
             return File.Exists(p) ? p : "";
         }
 
+        public static bool IsWindowsFirewallEnabled()
+        {
+            try
+            {
+                int rc; string o, e;
+                if (SecurityHelpers.RunProcessCapture(NetshExe, "advfirewall show allprofiles state", null, 3000, out rc, out o, out e) && rc == 0)
+                {
+                    return o.IndexOf("ON", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                           o.IndexOf("启用", StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+            }
+            catch { }
+            return false;
+        }
+
         public static bool EnableKernelLock(out string summary)
         {
             DisableKernelLock();
+            if (!IsWindowsFirewallEnabled())
+            {
+                cachedLockActive = false;
+                summary = "Windows Defender 防火墙已关闭，防火墙断网锁无法生效（请先开启系统防火墙）";
+                return false;
+            }
+
             int applied = 0;
             var targets = new List<string>();
 
@@ -197,25 +219,39 @@ namespace ClaudeGuardStudio
             if (applied > 0)
             {
                 cachedLockActive = true;
-                summary = string.Format("WFP 内核硬锁已生效（{0} 共 {1} 个内核目标：物理直连公网 IPv4/IPv6 0ms 丢弃）",
+                summary = string.Format("防火墙断网锁已生效（{0} 共 {1} 个目标：物理直连公网 IPv4/IPv6 已阻断）",
                     string.Join(" + ", targets.ToArray()), applied);
                 return true;
             }
 
             cachedLockActive = false;
-            summary = "未检测到本机 Claude 可执行文件，WFP 硬锁未写入";
+            summary = "未检测到本机 Claude 可执行文件，防火墙断网锁未写入";
             return false;
         }
 
         public static void DisableKernelLock()
         {
+            // SEC-08 / RES-09: Dynamically enumerate and delete ALL ClaudeGuard_* rules (no hardcoded _1.._5 limit!)
+            try
+            {
+                int rc; string o, e;
+                if (SecurityHelpers.RunProcessCapture(SecurityHelpers.PowerShellExe,
+                    "-NoProfile -ExecutionPolicy Bypass -Command \"Get-NetFirewallRule -DisplayName 'ClaudeGuard_*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue\"",
+                    null, 5000, out rc, out o, out e) && rc == 0)
+                {
+                    cachedLockActive = false;
+                    return;
+                }
+            }
+            catch { }
+
             DeleteRuleQuietly(RuleV4Desktop);
             DeleteRuleQuietly(RuleV6Desktop);
             DeleteRuleQuietly(RuleV4Cli);
             DeleteRuleQuietly(RuleV6Cli);
             DeleteRuleQuietly(RuleV4BuiltIn);
             DeleteRuleQuietly(RuleV6BuiltIn);
-            for (int i = 1; i <= 5; i++)
+            for (int i = 1; i <= 10; i++)
             {
                 DeleteRuleQuietly(RuleV4BuiltIn + "_" + i);
                 DeleteRuleQuietly(RuleV6BuiltIn + "_" + i);
@@ -328,10 +364,18 @@ namespace ClaudeGuardStudio
                 GetExtendedTcpTable(IntPtr.Zero, ref bufSize, false, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
                 if (bufSize <= 0) return result;
 
-                IntPtr buf = Marshal.AllocHGlobal(bufSize);
+                IntPtr buf = IntPtr.Zero;
+                uint ret = 122;
+                for (int attempt = 0; attempt < 3 && ret == 122; attempt++)
+                {
+                    if (buf != IntPtr.Zero) { Marshal.FreeHGlobal(buf); buf = IntPtr.Zero; }
+                    bufSize += 4096;
+                    buf = Marshal.AllocHGlobal(bufSize);
+                    ret = GetExtendedTcpTable(buf, ref bufSize, false, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
+                }
+                if (buf == IntPtr.Zero) return result;
                 try
                 {
-                    uint ret = GetExtendedTcpTable(buf, ref bufSize, false, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
                     if (ret != 0) return result;
 
                     int rowCount = Marshal.ReadInt32(buf);
@@ -344,8 +388,8 @@ namespace ClaudeGuardStudio
                         rowPtr = new IntPtr(rowPtr.ToInt64() + rowSize);
 
                         if (!claudePids.Contains((int)row.owningPid)) continue;
-                        // Skip LISTEN (2) or CLOSED (1)
-                        if (row.state == 1 || row.state == 2) continue;
+                        // BUG-07: Only count active outbound states: SYN_SENT (3) and ESTABLISHED (5); skip LISTEN/TIME_WAIT/CLOSE_WAIT
+                        if (row.state != 3 && row.state != 5) continue;
 
                         byte[] rb = BitConverter.GetBytes(row.remoteAddr);
                         int rPort = ((int)(row.remotePort & 0xFF) << 8) | (int)((row.remotePort >> 8) & 0xFF);

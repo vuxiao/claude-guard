@@ -141,27 +141,23 @@ namespace ClaudeGuardStudio
             }
             catch { }
 
-            // Check if isolated US-Chrome profile is actively locked (0.1ms file-share test, zero WMI overhead)
+            // BUG-04: Use GetWebProfileDir(slot) so Slot A (base\Profile\lockfile) is also detected!
             try
             {
-                string webRoot = WebProfilesRoot;
-                if (Directory.Exists(webRoot))
+                foreach (var slot in Slots)
                 {
-                    foreach (var slot in Slots)
+                    string lockPath = Path.Combine(GetWebProfileDir(slot), "lockfile");
+                    if (!File.Exists(lockPath)) continue;
+                    try
                     {
-                        string lockPath = Path.Combine(webRoot, "Slot-" + slot, "lockfile");
-                        if (!File.Exists(lockPath)) continue;
-                        try
-                        {
-                            using (new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
-                        }
-                        catch (IOException)
-                        {
-                            st.WebRunning = true;
-                            break;
-                        }
-                        catch { }
+                        using (new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
                     }
+                    catch (IOException)
+                    {
+                        st.WebRunning = true;
+                        break;
+                    }
+                    catch { }
                 }
             }
             catch { }
@@ -257,6 +253,8 @@ namespace ClaudeGuardStudio
             return Path.Combine(WebProfilesRoot, "Slot-" + slot);
         }
 
+        private static bool stateLoadCorrupted = false;
+
         private static Dictionary<string, object> LoadState()
         {
             lock (stateLock)
@@ -268,11 +266,13 @@ namespace ClaudeGuardStudio
                     {
                         var jss = new JavaScriptSerializer();
                         var loaded = jss.Deserialize<Dictionary<string, object>>(File.ReadAllText(StateFile, Encoding.UTF8));
-                        if (loaded != null) dict = loaded;
+                        if (loaded != null) { dict = loaded; stateLoadCorrupted = false; }
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
+                    stateLoadCorrupted = true;
+                    SecurityHelpers.LogError("AccountManager.LoadState", ex);
                     SecurityHelpers.BackupCorruptFile(StateFile);
                 }
                 return dict;
@@ -283,12 +283,14 @@ namespace ClaudeGuardStudio
         {
             lock (stateLock)
             {
+                if (stateLoadCorrupted && (dict == null || dict.Count <= 1)) return;
+                stateLoadCorrupted = false;
                 try
                 {
                     var jss = new JavaScriptSerializer();
                     SecurityHelpers.AtomicWriteAllText(StateFile, jss.Serialize(dict));
                 }
-                catch { }
+                catch (Exception ex) { SecurityHelpers.LogError("AccountManager.SaveState", ex); }
             }
         }
 
@@ -334,6 +336,69 @@ namespace ClaudeGuardStudio
                 st["autoConnectVpn"] = enabled;
                 SaveState(st);
             }
+        }
+
+        public static string GetRoutingMode()
+        {
+            var st = LoadState();
+            if (st.ContainsKey("routingMode") && st["routingMode"] != null)
+            {
+                string m = st["routingMode"].ToString().ToLowerInvariant();
+                if (m == "rule" || m == "global" || m == "direct") return m;
+            }
+            return "rule";
+        }
+
+        public static void SetRoutingMode(string mode)
+        {
+            if (mode != "rule" && mode != "global" && mode != "direct") return;
+            lock (stateLock)
+            {
+                var st = LoadState();
+                st["routingMode"] = mode;
+                SaveState(st);
+            }
+        }
+
+        public static bool GetKillSwitchEnabled()
+        {
+            var st = LoadState();
+            if (st.ContainsKey("killSwitchEnabled") && st["killSwitchEnabled"] != null)
+            {
+                bool b;
+                if (bool.TryParse(st["killSwitchEnabled"].ToString(), out b)) return b;
+            }
+            return true;
+        }
+
+        public static void SetKillSwitchEnabled(bool enabled)
+        {
+            lock (stateLock)
+            {
+                var st = LoadState();
+                st["killSwitchEnabled"] = enabled;
+                SaveState(st);
+            }
+        }
+
+        /// <summary>
+        /// BUG-14: Recover orphaned .backup_* directory if a crash occurred mid-swap.
+        /// </summary>
+        public static void RecoverPendingSwitchBackups()
+        {
+            try
+            {
+                string liveDir = FindClaudeDataDir();
+                string parent = Path.GetDirectoryName(liveDir);
+                string baseName = Path.GetFileName(liveDir);
+                if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent) && !Directory.Exists(liveDir))
+                {
+                    var backups = Directory.GetDirectories(parent, baseName + ".backup_*");
+                    if (backups.Length > 0)
+                        Directory.Move(backups[0], liveDir);
+                }
+            }
+            catch (Exception ex) { SecurityHelpers.LogError("AccountManager.RecoverPendingSwitchBackups", ex); }
         }
 
         private static string GetSnapshotDir(AccountPlatform platform, string slot)
@@ -687,6 +752,10 @@ namespace ClaudeGuardStudio
             }
             foreach (var d in Directory.GetDirectories(dir))
             {
+                string dn = Path.GetFileName(d);
+                // BUG-05: NEVER delete built-in claude-code binary directory when clearing session state!
+                if (string.Equals(dn, "claude-code", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 try { Directory.Delete(d, true); } catch { }
             }
             EnsureClaudeEnUsLocale(dir);
@@ -694,7 +763,8 @@ namespace ClaudeGuardStudio
 
         private static void CopyDirectoryAtomic(string src, string dst)
         {
-            string[] skipDirs = new string[] { "Cache", "Code Cache", "GPUCache", "DawnCache", "GrShaderCache", "ShaderCache", "Crashpad", "logs" };
+            // BUG-05: Exclude built-in claude-code binaries & ephemeral browser caches from account snapshots
+            string[] skipDirs = new string[] { "claude-code", "Cache", "Code Cache", "GPUCache", "DawnCache", "GrShaderCache", "ShaderCache", "Crashpad", "Service Worker", "logs" };
             string parent = Path.GetDirectoryName(dst);
             if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
             string tag = Guid.NewGuid().ToString("N").Substring(0, 8);
@@ -782,7 +852,8 @@ namespace ClaudeGuardStudio
                 { "LANG", "en_US.UTF-8" },
                 { "LC_ALL", "en_US.UTF-8" }
             };
-            SecurityHelpers.LaunchUnelevated(exe, "--lang=en-US", Path.GetDirectoryName(exe), envSet, stripVars);
+            if (!SecurityHelpers.LaunchUnelevated(exe, "--lang=en-US", Path.GetDirectoryName(exe), envSet, stripVars))
+                throw new InvalidOperationException("无法以降权标准令牌启动 Claude 桌面端（Explorer 未运行或令牌获取失败），为安全起见已拒绝以管理员权限启动。");
         }
 
         public static void LaunchUsChrome(string slot = "A", string startUrl = null)

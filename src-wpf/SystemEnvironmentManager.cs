@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -102,11 +103,36 @@ namespace ClaudeGuardStudio
             return st;
         }
 
-        private static void SavePreTakeoverSnapshotIfAbsent()
+        public static bool IsValidCultureName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return false;
+            if (!System.Text.RegularExpressions.Regex.IsMatch(name, @"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$"))
+                return false;
+            try
+            {
+                var ci = CultureInfo.GetCultureInfo(name);
+                return CultureInfo.GetCultures(CultureTypes.AllCultures)
+                    .Any(c => string.Equals(c.Name, ci.Name, StringComparison.OrdinalIgnoreCase));
+            }
+            catch { return false; }
+        }
+
+        public static bool IsValidTimeZoneId(string tzId)
+        {
+            if (string.IsNullOrWhiteSpace(tzId)) return false;
+            if (tzId.IndexOfAny(new[] { '"', '\'', ';', '&', '|', '`', '$', '\r', '\n' }) >= 0) return false;
+            try
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById(tzId) != null;
+            }
+            catch { return false; }
+        }
+
+        private static bool SavePreTakeoverSnapshotIfAbsent(bool stoppedClashService)
         {
             try
             {
-                if (File.Exists(PreTakeoverFile)) return;
+                if (File.Exists(PreTakeoverFile)) return true;
                 TimeZoneInfo.ClearCachedData();
                 CultureInfo.CurrentCulture.ClearCachedData();
 
@@ -145,6 +171,7 @@ namespace ClaudeGuardStudio
                     { "smhnr", smhnrBefore },
                     { "winInetProxyEnable", IsWinInetSystemProxyEnabled() },
                     { "ipv6PhysicalAdapters", ipv6Adapters },
+                    { "stoppedClashVergeService", stoppedClashService },
                     { "HTTP_PROXY", Environment.GetEnvironmentVariable("HTTP_PROXY", EnvironmentVariableTarget.User) ?? "" },
                     { "HTTPS_PROXY", Environment.GetEnvironmentVariable("HTTPS_PROXY", EnvironmentVariableTarget.User) ?? "" },
                     { "NO_PROXY", Environment.GetEnvironmentVariable("NO_PROXY", EnvironmentVariableTarget.User) ?? "" },
@@ -152,8 +179,13 @@ namespace ClaudeGuardStudio
                 };
                 var jss = new JavaScriptSerializer();
                 SecurityHelpers.AtomicWriteAllText(PreTakeoverFile, jss.Serialize(snap));
+                return File.Exists(PreTakeoverFile);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                SecurityHelpers.LogError("SystemEnvironmentManager.SaveSnapshot", ex);
+                return false;
+            }
         }
 
         /// <summary>
@@ -164,16 +196,25 @@ namespace ClaudeGuardStudio
             var log = new StringBuilder();
             bool allOk = true;
 
-            // 1. Ensure subscriptions initialized & start built-in US VPN
-            SubscriptionManager.EnsureInitialized();
+            // 1. Ensure subscriptions initialized & start built-in US VPN (SEC-17: abort if VPN fails!)
+            await Task.Run(() => SubscriptionManager.EnsureInitialized()).ConfigureAwait(false);
             var vpnRes = await CoreManager.StartBuiltInVpnAsync(takeOverExternalClash).ConfigureAwait(false);
-            if (vpnRes.Item1) log.AppendLine("✓ " + vpnRes.Item2);
-            else { allOk = false; log.AppendLine("✕ VPN 启动失败: " + vpnRes.Item2); }
+            if (!vpnRes.Item1)
+            {
+                log.AppendLine("✕ VPN 启动失败，已中止整机接管（未修改系统时区/区域/代理）：" + vpnRes.Item2);
+                return Tuple.Create(false, log.ToString().Trim());
+            }
+            log.AppendLine("✓ " + vpnRes.Item2);
 
             await Task.Run(() =>
             {
-                // Snapshot original OS settings before modifying
-                SavePreTakeoverSnapshotIfAbsent();
+                // BUG-11: Snapshot original OS settings BEFORE modifying; abort if snapshot fails!
+                if (!SavePreTakeoverSnapshotIfAbsent(takeOverExternalClash))
+                {
+                    allOk = false;
+                    log.AppendLine("✕ 无法保存系统原始快照，已中止修改系统配置（防止后续无法还原）");
+                    return;
+                }
 
                 // 2. Lock Windows Timezone to US Pacific Time (San Jose)
                 int rc; string stdout, stderr;
@@ -211,8 +252,9 @@ namespace ClaudeGuardStudio
                     log.AppendLine("⚠ 区域/IPv6 配置部分异常: " + (string.IsNullOrEmpty(stderr) ? ("退出码 " + rc) : stderr));
                 }
 
-                // 4.5 Turn off WinINET System Proxy so Electron/Claude Desktop sees pure DIRECT while L3 TUN routes transparently
-                if (IsWinInetSystemProxyEnabled())
+                // 4.5 SEC-17: Only disable WinINET System Proxy when L3 TUN is confirmed active!
+                string tunReason;
+                if (IsWinInetSystemProxyEnabled() && AuditEngine.QuickCheckProxyAndTun(out tunReason))
                 {
                     DisableWinInetSystemProxy();
                     log.AppendLine("✓ 已关闭 Windows 系统代理开关并通知系统刷新（纯 L3 TUN 透明接管）");
@@ -281,15 +323,32 @@ namespace ClaudeGuardStudio
                 catch { }
 
                 string origTz = GetSnapStr(snap, "timeZone", "China Standard Time");
+                if (!IsValidTimeZoneId(origTz)) origTz = "China Standard Time";
                 string origCulture = GetSnapStr(snap, "culture", "zh-CN");
+                if (!IsValidCultureName(origCulture)) origCulture = "zh-CN";
                 string origIpv6Adapters = GetSnapStr(snap, "ipv6PhysicalAdapters", "");
                 int rc; string stdout, stderr;
+                bool restoreAllOk = true;
 
-                // 2. Restore original timezone
+                // SEC-18: Also restore clash_verge_service if recorded in persisted snapshot (survives crashes)
+                if (snap != null && snap.ContainsKey("stoppedClashVergeService") && snap["stoppedClashVergeService"] is bool && (bool)snap["stoppedClashVergeService"])
+                {
+                    try
+                    {
+                        int scRc; string scO, scE;
+                        SecurityHelpers.RunProcessCapture(SecurityHelpers.Sys32("sc.exe"), "start clash_verge_service", null, 3500, out scRc, out scO, out scE);
+                    }
+                    catch { }
+                }
+
+                // 2. Restore original timezone (SEC-03 validated)
                 if (SecurityHelpers.RunProcessCapture(SecurityHelpers.Sys32("tzutil.exe"), "/s \"" + origTz + "\"", null, 8000, out rc, out stdout, out stderr))
                     log.AppendLine("✓ 系统时区已恢复为 " + origTz);
                 else
+                {
+                    restoreAllOk = false;
                     log.AppendLine("⚠ 时区恢复失败: " + stderr);
+                }
 
                 // 3. Restore SMHNR registry state if snapshot exists
                 if (snap != null && snap.ContainsKey("smhnr") && snap["smhnr"] != null)
@@ -307,26 +366,34 @@ namespace ClaudeGuardStudio
                         }
                         log.AppendLine("✓ 已恢复系统 DNS 策略 (SMHNR)");
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        restoreAllOk = false;
+                        log.AppendLine("⚠ SMHNR 恢复异常: " + ex.Message);
+                    }
                 }
 
-                // 4. Restore original culture + physical NIC IPv6 bindings + flush DNS
+                // 4. Restore original culture + physical NIC IPv6 bindings + flush DNS (SEC-03 hardened!)
                 var psCmd = new StringBuilder();
-                psCmd.Append("Set-Culture ").Append(origCulture).Append("; ");
+                psCmd.Append("Set-Culture '").Append(origCulture).Append("'; ");
                 if (!string.IsNullOrWhiteSpace(origIpv6Adapters))
                 {
                     foreach (var nic in origIpv6Adapters.Split('|'))
                     {
-                        string safeNic = nic.Replace("'", "''").Trim();
-                        if (!string.IsNullOrEmpty(safeNic))
-                            psCmd.Append("Enable-NetAdapterBinding -Name '").Append(safeNic).Append("' -ComponentID ms_tcpip6 -Confirm:$false -ErrorAction SilentlyContinue; ");
+                        string cleanNic = nic.Trim();
+                        if (string.IsNullOrEmpty(cleanNic) || cleanNic.IndexOfAny(new[] { '"', '`', '$', ';', '&', '\r', '\n' }) >= 0) continue;
+                        string safeNic = cleanNic.Replace("'", "''");
+                        psCmd.Append("Enable-NetAdapterBinding -Name '").Append(safeNic).Append("' -ComponentID ms_tcpip6 -Confirm:$false -ErrorAction SilentlyContinue; ");
                     }
                 }
                 psCmd.Append("Clear-DnsClientCache");
                 if (SecurityHelpers.RunProcessCapture(SecurityHelpers.PowerShellExe, "-NoProfile -ExecutionPolicy Bypass -Command \"" + psCmd.ToString() + "\"", null, 12000, out rc, out stdout, out stderr))
                     log.AppendLine("✓ 系统区域已恢复为 " + origCulture + " 并已恢复网卡与 DNS 缓存");
                 else
+                {
+                    restoreAllOk = false;
                     log.AppendLine("⚠ 区域/网卡恢复部分异常: " + stderr);
+                }
 
                 // 5. Restore WinINET proxy state if it was enabled before takeover
                 if (snap != null && snap.ContainsKey("winInetProxyEnable") && snap["winInetProxyEnable"] is bool && (bool)snap["winInetProxyEnable"])
@@ -346,7 +413,11 @@ namespace ClaudeGuardStudio
                 }
                 catch { }
 
-                try { if (File.Exists(PreTakeoverFile)) File.Delete(PreTakeoverFile); } catch { }
+                // BUG-12: Only delete snapshot if ALL restore steps succeeded!
+                if (restoreAllOk)
+                {
+                    try { if (File.Exists(PreTakeoverFile)) File.Delete(PreTakeoverFile); } catch { }
+                }
                 return log.ToString().Trim();
             });
         }

@@ -75,6 +75,8 @@ namespace ClaudeGuardStudio
             }
         }
 
+        private static bool indexLoadCorrupted = false;
+
         public static List<SubscriptionItem> LoadAll()
         {
             var list = new List<SubscriptionItem>();
@@ -88,12 +90,18 @@ namespace ClaudeGuardStudio
                     {
                         var jss = new JavaScriptSerializer();
                         var loaded = jss.Deserialize<List<SubscriptionItem>>(json);
-                        if (loaded != null) list = loaded;
+                        if (loaded != null) { list = loaded; indexLoadCorrupted = false; }
+                    }
+                    else if (raw.Length > 0)
+                    {
+                        indexLoadCorrupted = true;
+                        SecurityHelpers.BackupCorruptFile(IndexFile);
                     }
                 }
             }
             catch (Exception ex)
             {
+                indexLoadCorrupted = true;
                 SecurityHelpers.LogError("SubscriptionManager.LoadAll", ex);
                 SecurityHelpers.BackupCorruptFile(IndexFile);
             }
@@ -102,6 +110,10 @@ namespace ClaudeGuardStudio
 
         public static void SaveAll(List<SubscriptionItem> list)
         {
+            // BUG-10: Refuse to overwrite a corrupted index file with an empty list
+            if (indexLoadCorrupted && (list == null || list.Count == 0))
+                return;
+            indexLoadCorrupted = false;
             var jss = new JavaScriptSerializer();
             SecurityHelpers.AtomicWriteAllText(IndexFile, SecurityHelpers.ProtectString(jss.Serialize(list)));
         }
@@ -132,15 +144,17 @@ namespace ClaudeGuardStudio
             if (string.IsNullOrEmpty(trimmed))
                 return Tuple.Create<bool, string, SubscriptionItem>(false, "请输入订阅链接或粘贴节点内容", null);
 
-            bool isUrl = trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                         trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+            bool isHttp = trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+            bool isUrl = trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+            if (isHttp)
+                return Tuple.Create<bool, string, SubscriptionItem>(false, "安全策略拒绝明文 http:// 订阅链接（防止节点被中间人篡改），请改用 https:// 订阅地址", null);
 
             if (isUrl)
             {
                 string firstErr = "";
                 try
                 {
-                    var dl = await DownloadSubscriptionAsync(trimmed, useProxy);
+                    var dl = await DownloadSubscriptionAsync(trimmed, useProxy).ConfigureAwait(false);
                     rawText = dl.Item1;
                     userInfoHeader = dl.Item2;
                 }
@@ -156,7 +170,7 @@ namespace ClaudeGuardStudio
                     {
                         try
                         {
-                            var dl2 = await DownloadSubscriptionAsync(trimmed, true);
+                            var dl2 = await DownloadSubscriptionAsync(trimmed, true).ConfigureAwait(false);
                             rawText = dl2.Item1;
                             userInfoHeader = dl2.Item2;
                         }
@@ -393,11 +407,12 @@ namespace ClaudeGuardStudio
             using (var http = new HttpClient(handler))
             {
                 http.Timeout = TimeSpan.FromSeconds(18);
-                http.DefaultRequestHeaders.Add("User-Agent", "clash-verge/v2.2.0 mihomo/1.19.33");
-                using (var resp = await http.GetAsync(url))
+                http.MaxResponseContentBufferSize = 16 * 1024 * 1024; // SEC-19: 16 MB cap
+                http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "mihomo/1.19 ClaudeGuard/3.1");
+                using (var resp = await http.GetAsync(url).ConfigureAwait(false))
                 {
                     resp.EnsureSuccessStatusCode();
-                    string body = await resp.Content.ReadAsStringAsync();
+                    string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                     string ui = "";
                     IEnumerable<string> vals;
                     if (resp.Headers.TryGetValues("subscription-userinfo", out vals))
@@ -485,12 +500,53 @@ namespace ClaudeGuardStudio
             return false;
         }
 
+        private static readonly HashSet<string> AllowedProxyTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "ss", "ssr", "vmess", "vless", "trojan", "hysteria", "hysteria2", "tuic", "wireguard", "anytls", "socks5", "http"
+        };
+
+        private static bool IsSafeProxyEntry(List<string> entryLines, out string proxyName)
+        {
+            proxyName = "";
+            string joined = string.Join("\n", entryLines);
+            // Extract name
+            var mFlow = Regex.Match(joined, @"^\s*-\s*\{.*?\bname\s*:\s*(""[^""]+""|'[^']+'|[^,\}]+)", RegexOptions.Multiline);
+            if (mFlow.Success) proxyName = UnquoteYamlScalar(mFlow.Groups[1].Value.Trim());
+            else
+            {
+                var mBlk = Regex.Match(joined, @"^\s*(?:-\s+)?name\s*:\s*(.+)$", RegexOptions.Multiline);
+                if (mBlk.Success) proxyName = UnquoteYamlScalar(mBlk.Groups[1].Value.Trim());
+            }
+            if (string.IsNullOrEmpty(proxyName)) return false;
+
+            // SEC-05: Whitelist proxy type (explicitly blocks direct / reject / dns spoofed as US nodes!)
+            string pType = "";
+            var mTypeFlow = Regex.Match(joined, @"\btype\s*:\s*(""[^""]+""|'[^']+'|[^,\}\s\r\n]+)");
+            if (mTypeFlow.Success) pType = UnquoteYamlScalar(mTypeFlow.Groups[1].Value.Trim());
+            if (string.IsNullOrEmpty(pType) || !AllowedProxyTypes.Contains(pType)) return false;
+
+            // SEC-05: Block dangerous outbound override fields
+            if (Regex.IsMatch(joined, @"(^|[\s,\{])(interface-name|routing-mark|dialer-proxy)\s*:", RegexOptions.IgnoreCase | RegexOptions.Multiline))
+                return false;
+
+            // SEC-05: Block private / loopback / Fake-IP server endpoints
+            var mSrv = Regex.Match(joined, @"\bserver\s*:\s*(""[^""]+""|'[^']+'|[^,\}\s\r\n]+)");
+            if (mSrv.Success)
+            {
+                string srv = UnquoteYamlScalar(mSrv.Groups[1].Value.Trim()).Trim('[', ']');
+                if (string.Equals(srv, "localhost", StringComparison.OrdinalIgnoreCase) || SecurityHelpers.IsPrivateOrReservedIp(srv))
+                    return false;
+            }
+            return true;
+        }
+
         public static bool ExtractClashProxiesBlock(string yaml, out string block, out List<string> names)
         {
             block = "";
             names = new List<string>();
             var lines = yaml.Replace("\r\n", "\n").Split('\n');
-            var outLines = new List<string>();
+            var rawEntries = new List<List<string>>();
+            List<string> curEntry = null;
             bool inProxies = false;
 
             foreach (var line in lines)
@@ -498,10 +554,7 @@ namespace ClaudeGuardStudio
                 if (!inProxies)
                 {
                     if (Regex.IsMatch(line, @"^proxies\s*:"))
-                    {
                         inProxies = true;
-                        outLines.Add("proxies:");
-                    }
                     continue;
                 }
 
@@ -511,25 +564,32 @@ namespace ClaudeGuardStudio
                 if (line.StartsWith("---", StringComparison.Ordinal) || line.StartsWith("...", StringComparison.Ordinal))
                     break;
 
-                outLines.Add(line);
+                if (string.IsNullOrWhiteSpace(line) || line.TrimStart().StartsWith("#")) continue;
 
-                // Extract proxy name (both block style `- name: ...` and flow style `- { name: ..., ... }`)
-                var mFlow = Regex.Match(line, @"^\s*-\s*\{.*?\bname\s*:\s*(""[^""]+""|'[^']+'|[^,\}]+)");
-                if (mFlow.Success)
+                // New list item starts with optional indent + "- "
+                if (Regex.IsMatch(line, @"^\s{0,4}-\s+"))
                 {
-                    string n = UnquoteYamlScalar(mFlow.Groups[1].Value.Trim());
-                    if (!string.IsNullOrEmpty(n)) names.Add(n);
-                    continue;
+                    if (curEntry != null) rawEntries.Add(curEntry);
+                    curEntry = new List<string> { line };
                 }
-                var mBlk = Regex.Match(line, @"^\s*(?:-\s+)?name\s*:\s*(.+)$");
-                if (mBlk.Success)
+                else if (curEntry != null)
                 {
-                    string n = UnquoteYamlScalar(mBlk.Groups[1].Value.Trim());
-                    if (!string.IsNullOrEmpty(n)) names.Add(n);
+                    curEntry.Add(line);
+                }
+            }
+            if (curEntry != null) rawEntries.Add(curEntry);
+
+            var outLines = new List<string> { "proxies:" };
+            foreach (var entry in rawEntries)
+            {
+                string pName;
+                if (IsSafeProxyEntry(entry, out pName))
+                {
+                    outLines.AddRange(entry);
+                    names.Add(pName);
                 }
             }
 
-            // Deduplicate preserving order
             names = names.Distinct().ToList();
             block = string.Join("\r\n", outLines);
             return names.Count > 0;
@@ -649,7 +709,7 @@ namespace ClaudeGuardStudio
             var sb = new StringBuilder();
             sb.AppendLine("  - name: " + RuleEngine.YamlQuote(name));
             sb.AppendLine("    type: vless");
-            sb.AppendLine("    server: " + RuleEngine.YamlQuote(u.Host));
+            sb.AppendLine("    server: " + RuleEngine.YamlQuote(u.Host.Trim('[', ']')));
             sb.AppendLine("    port: " + vlessPort);
             sb.AppendLine("    uuid: " + RuleEngine.YamlQuote(uuid));
             sb.AppendLine("    udp: true");
@@ -704,7 +764,7 @@ namespace ClaudeGuardStudio
             string net = string.IsNullOrEmpty(g("net")) ? "tcp" : g("net");
 
             int vmessPort = 443;
-            int.TryParse(g("port"), out vmessPort);
+            if (!int.TryParse(g("port"), out vmessPort) || vmessPort <= 0 || vmessPort > 65535) return null;
             int vmessAid = 0;
             int.TryParse(g("aid"), out vmessAid);
             string vmessCipher = string.IsNullOrEmpty(g("scy")) ? "auto" : g("scy");
@@ -748,7 +808,7 @@ namespace ClaudeGuardStudio
             var sb = new StringBuilder();
             sb.AppendLine("  - name: " + RuleEngine.YamlQuote(name));
             sb.AppendLine("    type: trojan");
-            sb.AppendLine("    server: " + RuleEngine.YamlQuote(u.Host));
+            sb.AppendLine("    server: " + RuleEngine.YamlQuote(u.Host.Trim('[', ']')));
             sb.AppendLine("    port: " + trojanPort);
             sb.AppendLine("    password: " + RuleEngine.YamlQuote(pwd));
             sb.AppendLine("    udp: true");
@@ -852,7 +912,7 @@ namespace ClaudeGuardStudio
             var sb = new StringBuilder();
             sb.AppendLine("  - name: " + RuleEngine.YamlQuote(name));
             sb.AppendLine("    type: hysteria2");
-            sb.AppendLine("    server: " + RuleEngine.YamlQuote(u.Host));
+            sb.AppendLine("    server: " + RuleEngine.YamlQuote(u.Host.Trim('[', ']')));
             sb.AppendLine("    port: " + hy2Port);
             sb.AppendLine("    password: " + RuleEngine.YamlQuote(pwd));
             if (q.ContainsKey("sni")) sb.AppendLine("    sni: " + RuleEngine.YamlQuote(q["sni"]));

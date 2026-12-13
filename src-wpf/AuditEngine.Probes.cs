@@ -357,10 +357,6 @@ namespace ClaudeGuardStudio
             return m.Success ? m.Groups[1].Value : "";
         }
 
-        private static string lastVerifiedDnsGeo = "";
-        private static string lastVerifiedDnsIp = "";
-        private static DateTime lastVerifiedDnsUtc = DateTime.MinValue;
-
         private static async Task<CheckResult> CheckDnsLeakAsync(AuditSnapshot snap)
         {
             var sw = Stopwatch.StartNew();
@@ -374,14 +370,16 @@ namespace ClaudeGuardStudio
                     bool retryDelay = false;
                     try
                     {
-                        body = await GetStringAsync(SharedDirectHttp, "http://edns.ip-api.com/json", 5);
+                        // SEC-14 / SEC-15: Random subdomain defeats DNS caching; route via SharedProxyHttp; NEVER reuse stale cached US result
+                        string nonce = Guid.NewGuid().ToString("N").Substring(0, 12);
+                        body = await GetStringAsync(SharedProxyHttp, "http://" + nonce + ".edns.ip-api.com/json", 5).ConfigureAwait(false);
                         if (!string.IsNullOrEmpty(body)) break;
                     }
                     catch
                     {
                         if (attempt == 0) retryDelay = true;
                     }
-                    if (retryDelay) await Task.Delay(350);
+                    if (retryDelay) await Task.Delay(350).ConfigureAwait(false);
                 }
 
                 string dnsGeo = "";
@@ -398,14 +396,6 @@ namespace ClaudeGuardStudio
                     }
                 }
 
-                // If free edns.ip-api.com rate-limited within 45s of a verified US result, reuse cached US proof
-                if (string.IsNullOrEmpty(dnsGeo) && !string.IsNullOrEmpty(lastVerifiedDnsGeo) &&
-                    (DateTime.UtcNow - lastVerifiedDnsUtc).TotalSeconds < 45)
-                {
-                    dnsGeo = lastVerifiedDnsGeo;
-                    dnsIp = lastVerifiedDnsIp;
-                }
-
                 snap.DnsGeo = dnsGeo;
                 snap.DnsIp = dnsIp;
                 sw.Stop();
@@ -414,7 +404,7 @@ namespace ClaudeGuardStudio
                 if (string.IsNullOrEmpty(dnsGeo))
                 {
                     res.Level = CheckLevel.Warn;
-                    res.Detail = "DNS 探针限流未返回，请稍后重试";
+                    res.Detail = "DNS 探针暂不可达或限流，未沿用旧缓存";
                     return res;
                 }
 
@@ -426,9 +416,6 @@ namespace ClaudeGuardStudio
                 }
                 else if (dnsGeo.IndexOf("United States", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    lastVerifiedDnsGeo = dnsGeo;
-                    lastVerifiedDnsIp = dnsIp;
-                    lastVerifiedDnsUtc = DateTime.UtcNow;
                     res.Level = CheckLevel.Ok;
                     res.Detail = string.Format("零泄露 · {0} ({1})", dnsGeo, dnsIp);
                 }
@@ -853,14 +840,20 @@ namespace ClaudeGuardStudio
 
                 try
                 {
+                    // SEC-04: Read CLI version metadata via FileVersionInfo ONLY — NEVER execute user-writable claude.exe as Administrator!
                     string cliExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @".local\bin\claude.exe");
                     if (File.Exists(cliExe))
                     {
-                        int rc; string s, err;
-                        if (SecurityHelpers.RunProcessCapture(cliExe, "--version", null, 2000, out rc, out s, out err))
+                        var fvi = FileVersionInfo.GetVersionInfo(cliExe);
+                        string rawVer = !string.IsNullOrEmpty(fvi.ProductVersion) ? fvi.ProductVersion : fvi.FileVersion;
+                        if (!string.IsNullOrEmpty(rawVer))
                         {
-                            var m = Regex.Match(s, @"([0-9]+\.[0-9]+\.[0-9]+)");
-                            if (m.Success) cliVer = m.Groups[1].Value;
+                            var m = Regex.Match(rawVer, @"([0-9]+\.[0-9]+\.[0-9]+)");
+                            cliVer = m.Success ? m.Groups[1].Value : rawVer.Trim();
+                        }
+                        else
+                        {
+                            cliVer = "已安装";
                         }
                     }
                 }

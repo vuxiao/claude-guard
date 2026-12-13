@@ -588,6 +588,7 @@ namespace ClaudeGuardStudio
                 if (await ClashController.SetRoutingModeAsync(mode))
                 {
                     currentRoutingMode = mode;
+                    AccountManager.SetRoutingMode(mode);
                     UpdateRoutingModeButtonsUI();
                     AddLog("MODE", "切换路由模式 -> " + mode.ToUpperInvariant());
                     toast.Show("路由模式已切换为 " + text, "info");
@@ -719,7 +720,8 @@ namespace ClaudeGuardStudio
                             txtSumAuditSub.Text = "安全门禁已拦截启动";
                         }
 
-                        if (ksOn && !killSwitchTriggered)
+                        // BUG-01: Only fire auto kill-switch if the tunnel was actually UP before dropping (never kill Claude on cold launch without VPN!)
+                        if (ksOn && tunnelEverArmed && !killSwitchTriggered)
                         {
                             killSwitchTriggered = true;
                             int killed = await Task.Run(() => AccountManager.StopClaudeProcesses());
@@ -729,17 +731,21 @@ namespace ClaudeGuardStudio
                         }
                         return;
                     }
-                    else if (killSwitchTriggered || tunnelRecovered || modeChanged)
+                    else
                     {
-                        if (killSwitchTriggered)
+                        tunnelEverArmed = true;
+                        if (killSwitchTriggered || tunnelRecovered || modeChanged)
                         {
-                            killSwitchTriggered = false;
-                            AddLog("KILL-SWITCH", "网络隧道已恢复");
-                            toast.Show("网络隧道已恢复在线，正在自动复检...", "ok");
-                        }
-                        if (!isChecking)
-                        {
-                            await Task.WhenAll(RunAuditAsync(), LoadClashNodesAsync());
+                            if (killSwitchTriggered)
+                            {
+                                killSwitchTriggered = false;
+                                AddLog("KILL-SWITCH", "网络隧道已恢复");
+                                toast.Show("网络隧道已恢复在线，正在自动复检...", "ok");
+                            }
+                            if (!isChecking)
+                            {
+                                await Task.WhenAll(RunAuditAsync(), LoadClashNodesAsync());
+                            }
                         }
                     }
 
@@ -784,15 +790,16 @@ namespace ClaudeGuardStudio
 
                     if (!traffic.ApiOk) return;
 
-                    if (osSock.DirectPublicSockets > 0 && modeNow != "direct")
+                    // BUG-07: Only treat OS public TCP sockets as a killable leak when corroborated by Mihomo DIRECT leak (avoids false positives on non-Fake-IP TUN routes)
+                    if (osSock.DirectPublicSockets > 0 && traffic.DirectLeakConns > 0 && modeNow != "direct")
                     {
                         string targets = string.Join(", ", osSock.DirectPublicTargets.ToArray());
-                        AddLog("OS-LEAK", "Windows 内核套接字检测到 Claude 直连公网 IP：" + targets);
+                        AddLog("OS-LEAK", "内核套接字与 Mihomo 双向确认 Claude 直连公网 IP：" + targets);
                         if (ksOn && (DateTime.UtcNow - lastSentinelKillUtc).TotalSeconds > 30)
                         {
                             lastSentinelKillUtc = DateTime.UtcNow;
                             int killed = await Task.Run(() => AccountManager.StopClaudeProcesses());
-                            string msg = string.Format("内核层拦截 Claude 公网直连 ({0})，已急停 {1} 个进程", targets, killed);
+                            string msg = string.Format("拦截 Claude 公网直连 ({0})，已急停 {1} 个进程", targets, killed);
                             AddLog("LEAK-BLOCK", msg);
                             toast.Show(msg, "fail", 6000);
                         }
@@ -921,7 +928,10 @@ namespace ClaudeGuardStudio
             {
                 if (!string.IsNullOrEmpty(c.Id) && loggedTrafficConnIds.Add(c.Id))
                 {
-                    if (loggedTrafficConnIds.Count > 5000) loggedTrafficConnIds.Clear();
+                    // RES-06: Bounded FIFO eviction (never wipe all 5000 active IDs at once!)
+                    loggedTrafficConnOrder.Enqueue(c.Id);
+                    while (loggedTrafficConnOrder.Count > 5000)
+                        loggedTrafficConnIds.Remove(loggedTrafficConnOrder.Dequeue());
                     string tag = c.IsReject ? "REJECT" : (c.IsDirect ? "DIRECT-LEAK" : "PROXIED");
                     string entry = string.Format("[{0,-11}] {1}:{2} ({3}) | {4} | {5} | 出口:{6}",
                         tag, c.Host, c.DestPort, c.Network, c.Process, c.Rule, c.ExitNode);
@@ -1081,13 +1091,23 @@ namespace ClaudeGuardStudio
                 try
                 {
                     bool ksOn = (chkKillSwitch != null && chkKillSwitch.IsChecked == true);
+                    bool fwOk = true;
+                    string fwMsg = "";
                     await Task.Run(() =>
                     {
-                        if (ksOn) { string fwMsg; KernelFirewallGuard.EnableKernelLock(out fwMsg); }
+                        if (ksOn) fwOk = KernelFirewallGuard.EnableKernelLock(out fwMsg);
                         AccountManager.LaunchClaudeDesktopSafe();
                     });
-                    AddLog("LAUNCH", "实时安检与基线比对通过 · 已开启 WFP 内核硬锁并去权启动 Claude 桌面端");
-                    toast.Show("WFP 0ms 硬锁生效 · 已安全启动 Claude 桌面端", "ok");
+                    if (ksOn && !fwOk)
+                    {
+                        AddLog("LAUNCH-WARN", "已安全启动 Claude 桌面端，但防火墙断网锁未生效：" + fwMsg);
+                        toast.Show("已启动 Claude，但防火墙断网锁未生效：" + fwMsg, "warn", 6000);
+                    }
+                    else
+                    {
+                        AddLog("LAUNCH", "实时安检与基线比对通过 · 防火墙断网锁已就绪并去权启动 Claude 桌面端");
+                        toast.Show(ksOn ? "防火墙断网锁生效 · 已安全启动 Claude 桌面端" : "已安全启动 Claude 桌面端", "ok");
+                    }
                     RefreshAccountsPage();
                 }
                 catch (Exception ex) { err = ex.Message; }
@@ -1328,7 +1348,8 @@ namespace ClaudeGuardStudio
 
         private void MainWindow_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
-            if (!allowRealExit && chkKillSwitch != null && chkKillSwitch.IsChecked == true)
+            // BUG-18: Decouple close-to-tray from kill-switch; hide to tray whenever built-in VPN is active
+            if (!allowRealExit && (CoreManager.GetCurrentMode() == VpnRuntimeMode.BuiltInCore || (chkKillSwitch != null && chkKillSwitch.IsChecked == true)))
             {
                 e.Cancel = true;
                 this.Hide();

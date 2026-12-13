@@ -122,6 +122,7 @@ namespace ClaudeGuardStudio
         private TextBlock txtTrafficSummary;
         private TextBox txtLiveTrafficBox;
         private readonly HashSet<string> loggedTrafficConnIds = new HashSet<string>();
+        private readonly Queue<string> loggedTrafficConnOrder = new Queue<string>();
         private readonly LinkedList<string> recentTrafficHistory = new LinkedList<string>();
         private readonly Queue<string> logLines = new Queue<string>();
         private const int MaxLogLines = 400;
@@ -140,6 +141,7 @@ namespace ClaudeGuardStudio
         private int accountRefreshGen = 0;
         private bool allowRealExit = false;
         private bool killSwitchTriggered = false;
+        private bool tunnelEverArmed = false;
         private int livePingMs = 0;
         private int liveClaudeConns = 0;
         private string liveActiveNodeName = "";
@@ -248,7 +250,11 @@ namespace ClaudeGuardStudio
                     }
                 }
 
-                await Task.Run(() => SubscriptionManager.EnsureInitialized());
+                await Task.Run(() =>
+                {
+                    AccountManager.RecoverPendingSwitchBackups();
+                    SubscriptionManager.EnsureInitialized();
+                });
                 RefreshSubsPage();
                 RefreshAccountsPage();
 
@@ -511,11 +517,11 @@ namespace ClaudeGuardStudio
             chkKillSwitch = new CheckBox
             {
                 Style = (Style)FindResource("ToggleSwitch"),
-                IsChecked = true,
+                IsChecked = AccountManager.GetKillSwitchEnabled(),
                 Content = new TextBlock { Text = "断网急停", FontSize = 11.5, Foreground = BrushOf("#3A3A3C") }
             };
-            chkKillSwitch.Checked += (s, e) => { killSwitchTriggered = false; toast.Show("断网急停守护已开启", "ok"); };
-            chkKillSwitch.Unchecked += (s, e) => { killSwitchTriggered = false; toast.Show("断网急停守护已暂停", "warn"); };
+            chkKillSwitch.Checked += (s, e) => { AccountManager.SetKillSwitchEnabled(true); killSwitchTriggered = false; toast.Show("断网急停守护已开启（隧道建立后自动武装）", "ok"); };
+            chkKillSwitch.Unchecked += (s, e) => { AccountManager.SetKillSwitchEnabled(false); killSwitchTriggered = false; toast.Show("断网急停守护已暂停", "warn"); };
 
             bStack.Children.Add(txtSidebarVpnMode);
             bStack.Children.Add(txtSidebarSpeed);
