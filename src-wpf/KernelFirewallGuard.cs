@@ -30,6 +30,9 @@ namespace ClaudeGuardStudio
 
         private const string BlockedGlobalIpv6Range = "2000::/3";
 
+        private static volatile bool cachedLockActive = false;
+        public static bool IsKernelLockActiveCached { get { return cachedLockActive; } }
+
         private static string NetshExe
         {
             get { return SecurityHelpers.Sys32("netsh.exe"); }
@@ -113,11 +116,13 @@ namespace ClaudeGuardStudio
 
             if (applied > 0)
             {
+                cachedLockActive = true;
                 summary = string.Format("WFP 内核硬锁已生效（{0}：物理直连公网 IPv4/IPv6 0ms 丢弃，仅放行 198.18 Fake-IP TUN 与 127.0.0.1）",
                     string.Join(" + ", targets.ToArray()));
                 return true;
             }
 
+            cachedLockActive = false;
             summary = "未检测到本机 Claude 可执行文件，WFP 硬锁未写入";
             return false;
         }
@@ -128,6 +133,7 @@ namespace ClaudeGuardStudio
             DeleteRuleQuietly(RuleV6Desktop);
             DeleteRuleQuietly(RuleV4Cli);
             DeleteRuleQuietly(RuleV6Cli);
+            cachedLockActive = false;
         }
 
         public static bool IsKernelLockActive()

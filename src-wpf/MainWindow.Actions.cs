@@ -523,7 +523,7 @@ namespace ClaudeGuardStudio
             clockTimer.Start();
             UpdateUsClock();
 
-            killSwitchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            killSwitchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             killSwitchTimer.Tick += async (s, e) =>
             {
                 if (sentinelBusy) return;
@@ -606,6 +606,7 @@ namespace ClaudeGuardStudio
                     // Real-time Mihomo /connections sentinel (off UI thread)
                     var traffic = await ClashController.InspectClaudeConnectionsAsync();
                     if (!traffic.ApiOk) return;
+                    UpdateLiveTrafficPanel(traffic);
 
                     if (traffic.DirectLeakConns > 0)
                     {
@@ -652,6 +653,57 @@ namespace ClaudeGuardStudio
                 finally { sentinelBusy = false; }
             };
             killSwitchTimer.Start();
+        }
+
+        private void UpdateLiveTrafficPanel(ClashController.ClaudeTrafficAudit traffic)
+        {
+            if (traffic == null) return;
+            // Record every newly observed Claude connection to data\logs\claude-traffic.log
+            foreach (var c in traffic.LiveConnections)
+            {
+                if (!string.IsNullOrEmpty(c.Id) && loggedTrafficConnIds.Add(c.Id))
+                {
+                    if (loggedTrafficConnIds.Count > 5000) loggedTrafficConnIds.Clear();
+                    string tag = c.IsReject ? "REJECT" : (c.IsDirect ? "DIRECT-LEAK" : "PROXIED");
+                    AuditEngine.AppendClaudeTrafficLog(string.Format("[{0,-11}] {1}:{2} ({3}) | proc={4} | rule={5} | exit={6}",
+                        tag, c.Host, c.DestPort, c.Network, c.Process, c.Rule, c.ExitNode));
+                }
+            }
+
+            if (txtTrafficSummary == null || txtLiveTrafficBox == null) return;
+            txtTrafficSummary.Text = string.Format("活跃 {0} 条 · 美区代理 {1} · 规则拦截 {2} · 直连泄露 {3} · WFP 硬锁 {4}",
+                traffic.LiveConnections.Count, traffic.ProxiedConns, traffic.RejectedConns, traffic.DirectLeakConns,
+                KernelFirewallGuard.IsKernelLockActiveCached ? "ON" : "OFF");
+            txtTrafficSummary.Foreground = traffic.DirectLeakConns > 0 ? BrushOf("#D92D20") : BrushOf("#1B8A3D");
+
+            if (traffic.LiveConnections.Count == 0)
+            {
+                txtLiveTrafficBox.Text = "暂无活跃 Claude 连接（打开 Claude Desktop / 网页版 / Claude Code 后将实时显示每条接管连接）";
+                return;
+            }
+
+            var sb = new StringBuilder();
+            foreach (var c in traffic.LiveConnections)
+            {
+                string status = c.IsReject ? "[规则拦截]" : (c.IsDirect ? "[直连泄露]" : "[美区代理]");
+                sb.AppendLine(string.Format("{0} {1,-34} {2,-4} | {3,-18} | 出口: {4,-16} | 规则: {5} | ↑{6} ↓{7}",
+                    status,
+                    c.Host + ":" + c.DestPort,
+                    c.Network,
+                    c.Process,
+                    string.IsNullOrEmpty(c.ExitNode) ? "--" : c.ExitNode,
+                    string.IsNullOrEmpty(c.Rule) ? "--" : c.Rule,
+                    FormatBytesShort(c.UploadBytes),
+                    FormatBytesShort(c.DownloadBytes)));
+            }
+            txtLiveTrafficBox.Text = sb.ToString().TrimEnd();
+        }
+
+        private static string FormatBytesShort(long b)
+        {
+            if (b < 1024) return b + "B";
+            if (b < 1024 * 1024) return string.Format("{0:F1}KB", b / 1024.0);
+            return string.Format("{0:F2}MB", b / (1024.0 * 1024.0));
         }
 
         private void UpdateUsClock()

@@ -83,6 +83,7 @@ namespace ClaudeGuardStudio
         public static readonly string DataDir = Path.Combine(CoreManager.AppRoot, "data");
         public static readonly string LogDir = Path.Combine(DataDir, "logs");
         public static readonly string StudioLogPath = Path.Combine(LogDir, "studio-audit.log");
+        public static readonly string ClaudeTrafficLogPath = Path.Combine(LogDir, "claude-traffic.log");
         public static readonly string BaselinesFile = Path.Combine(DataDir, "baselines.json");
 
         public class AccountBaseline
@@ -255,6 +256,31 @@ namespace ClaudeGuardStudio
             try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)0x3000 | SecurityProtocolType.Tls12; }
             catch { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; }
             ServicePointManager.DefaultConnectionLimit = 48;
+        }
+
+        public static void AppendClaudeTrafficLog(string message)
+        {
+            try
+            {
+                lock (LogLock)
+                {
+                    Directory.CreateDirectory(LogDir);
+                    if (File.Exists(ClaudeTrafficLogPath))
+                    {
+                        var fi = new FileInfo(ClaudeTrafficLogPath);
+                        if (fi.Length > 512 * 1024)
+                        {
+                            string bak = ClaudeTrafficLogPath + ".1";
+                            if (File.Exists(bak)) File.Delete(bak);
+                            File.Move(ClaudeTrafficLogPath, bak);
+                        }
+                    }
+                    string line = string.Format("{0} {1}{2}",
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), message, Environment.NewLine);
+                    File.AppendAllText(ClaudeTrafficLogPath, line, Encoding.UTF8);
+                }
+            }
+            catch { }
         }
 
         public static void AppendPersistentLog(string tag, string message)

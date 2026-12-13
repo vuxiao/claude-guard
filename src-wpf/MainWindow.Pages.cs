@@ -837,6 +837,78 @@ namespace ClaudeGuardStudio
             stack.Children.Add(accountGrid);
             UpdatePlatformTabsUI();
 
+            stack.Children.Add(MakeAppleSectionTitle("实时 Claude 全流量接管监控（每 2 秒刷新 · 自动落盘）"));
+            var trafficStack = new StackPanel();
+            var trafficHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            txtTrafficSummary = new TextBlock
+            {
+                Text = "等待 Claude 活跃连接（所有 Claude Desktop / Code / 网页连接均实时显示并写入 claude-traffic.log）",
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
+                Foreground = BrushOf("#1B8A3D"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            var trafficBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var btnOpenTrafficLog = new Button
+            {
+                Style = (Style)FindResource("SecondaryButton"),
+                Padding = new Thickness(11, 5, 11, 5),
+                Margin = new Thickness(8, 0, 6, 0),
+                FontSize = 11.5,
+                Content = "打开流量日志"
+            };
+            btnOpenTrafficLog.Click += (s, e) =>
+            {
+                try
+                {
+                    if (File.Exists(AuditEngine.ClaudeTrafficLogPath))
+                        using (Process.Start(SecurityHelpers.ExplorerExe, "/select,\"" + AuditEngine.ClaudeTrafficLogPath + "\"")) { }
+                    else
+                        using (Process.Start(SecurityHelpers.ExplorerExe, AuditEngine.LogDir)) { }
+                }
+                catch { }
+            };
+            var btnResetConns = new Button
+            {
+                Style = (Style)FindResource("SecondaryButton"),
+                Padding = new Thickness(11, 5, 11, 5),
+                FontSize = 11.5,
+                Content = "重置全部连接"
+            };
+            btnResetConns.Click += async (s, e) =>
+            {
+                bool ok = await ClashController.CloseAllConnectionsAsync();
+                toast.Show(ok ? "已重置全部活跃连接" : "内核未在线，无法重置连接", ok ? "ok" : "warn");
+            };
+            trafficBtns.Children.Add(btnOpenTrafficLog);
+            trafficBtns.Children.Add(btnResetConns);
+            DockPanel.SetDock(trafficBtns, Dock.Right);
+            trafficHeader.Children.Add(trafficBtns);
+            trafficHeader.Children.Add(txtTrafficSummary);
+            trafficStack.Children.Add(trafficHeader);
+
+            txtLiveTrafficBox = new TextBox
+            {
+                IsReadOnly = true,
+                Height = 165,
+                Background = BrushOf("#F5F5F7"),
+                Foreground = BrushOf("#1D1D1F"),
+                BorderBrush = BrushOf("#EAECEF"),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 10, 12, 10),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.NoWrap,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Text = "暂无活跃 Claude 连接（打开 Claude Desktop / 网页版 / Claude Code 后将实时显示每条接管连接）"
+            };
+            trafficStack.Children.Add(txtLiveTrafficBox);
+            var trafficCard = MakeAppleCard(trafficStack, new Thickness(18, 16, 18, 16), 16);
+            trafficCard.Margin = new Thickness(0, 0, 0, 22);
+            stack.Children.Add(trafficCard);
+
             stack.Children.Add(MakeAppleSectionTitle("运行日志与目录"));
             var logStack = new StackPanel();
             var toolRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };

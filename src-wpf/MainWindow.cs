@@ -112,8 +112,11 @@ namespace ClaudeGuardStudio
         private Button btnKillPlatform;
         private TextBlock txtAccountSub;
 
-        // Logs box (bounded ring buffer)
+        // Logs & Live Claude Traffic monitor
         private TextBox txtLogBox;
+        private TextBlock txtTrafficSummary;
+        private TextBox txtLiveTrafficBox;
+        private readonly HashSet<string> loggedTrafficConnIds = new HashSet<string>();
         private readonly Queue<string> logLines = new Queue<string>();
         private const int MaxLogLines = 400;
 

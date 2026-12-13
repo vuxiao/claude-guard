@@ -303,15 +303,34 @@ namespace ClaudeGuardStudio
             catch { return false; }
         }
 
+        public class LiveConnectionItem
+        {
+            public string Id = "";
+            public string Host = "";
+            public string DestIp = "";
+            public string DestPort = "";
+            public string Network = "";
+            public string Process = "";
+            public string Rule = "";
+            public string ExitNode = "";
+            public string ChainPath = "";
+            public long UploadBytes;
+            public long DownloadBytes;
+            public bool IsDirect;
+            public bool IsReject;
+        }
+
         public class ClaudeTrafficAudit
         {
             public bool ApiOk;
             public int TotalClaudeConns;
             public int ProxiedConns;
+            public int RejectedConns;
             public int DirectLeakConns;
             public string ActiveNodeName = "";
             public List<string> LeakedHosts = new List<string>();
             public List<string> LeakedConnIds = new List<string>();
+            public List<LiveConnectionItem> LiveConnections = new List<LiveConnectionItem>();
         }
 
         /// <summary>
@@ -357,9 +376,10 @@ namespace ClaudeGuardStudio
                             }
                         }
 
-                        bool isClaudeDesktopProc = (proc == "claude-desktop.exe" ||
+                        bool isClaudeDesktopProc = (proc == "claude-desktop.exe" || proc == "claude.exe" || proc == "claude" ||
                                                     procPath.IndexOf("Claude_", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                                    procPath.IndexOf("AnthropicClaude", StringComparison.OrdinalIgnoreCase) >= 0);
+                                                    procPath.IndexOf("AnthropicClaude", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                    procPath.IndexOf(@"\.local\bin\claude", StringComparison.OrdinalIgnoreCase) >= 0);
 
                         if (!isClaudeHost && !isClaudeDesktopProc) continue;
 
@@ -371,18 +391,50 @@ namespace ClaudeGuardStudio
                         bool isDirect = false;
                         bool isReject = false;
                         string exitChain = "";
+                        var chainParts = new List<string>();
                         if (chains != null && chains.Count > 0)
                         {
                             exitChain = chains[0] != null ? chains[0].ToString() : "";
                             for (int i = 0; i < chains.Count; i++)
                             {
                                 string ch = chains[i] != null ? chains[i].ToString() : "";
+                                if (!string.IsNullOrEmpty(ch)) chainParts.Add(ch);
                                 if (string.Equals(ch, "DIRECT", StringComparison.OrdinalIgnoreCase)) isDirect = true;
                                 if (string.Equals(ch, "REJECT", StringComparison.OrdinalIgnoreCase)) isReject = true;
                             }
                         }
 
-                        if (isReject) continue;
+                        string cid = GetStr(c, "id");
+                        string ruleType = GetStr(c, "rule");
+                        string rulePayload = GetStr(c, "rulePayload");
+                        string ruleFull = string.IsNullOrEmpty(rulePayload) ? ruleType : (ruleType + "(" + rulePayload + ")");
+                        long upB = 0, dnB = 0;
+                        try { if (c.ContainsKey("upload") && c["upload"] != null) upB = Convert.ToInt64(c["upload"]); } catch { }
+                        try { if (c.ContainsKey("download") && c["download"] != null) dnB = Convert.ToInt64(c["download"]); } catch { }
+
+                        var connItem = new LiveConnectionItem
+                        {
+                            Id = cid,
+                            Host = !string.IsNullOrEmpty(host) ? host : destIp,
+                            DestIp = destIp,
+                            DestPort = GetStr(meta, "destinationPort"),
+                            Network = GetStr(meta, "network").ToUpperInvariant(),
+                            Process = !string.IsNullOrEmpty(proc) ? proc : "unknown",
+                            Rule = ruleFull,
+                            ExitNode = exitChain,
+                            ChainPath = string.Join(" → ", chainParts.ToArray()),
+                            UploadBytes = upB,
+                            DownloadBytes = dnB,
+                            IsDirect = isDirect,
+                            IsReject = isReject
+                        };
+                        audit.LiveConnections.Add(connItem);
+
+                        if (isReject)
+                        {
+                            audit.RejectedConns++;
+                            continue;
+                        }
 
                         // Only count DIRECT as a critical leak when targeting watched Claude/Anthropic/anti-bot hosts
                         if (isDirect)
@@ -394,7 +446,6 @@ namespace ClaudeGuardStudio
                                 string tag = !string.IsNullOrEmpty(host) ? host : destIp;
                                 if (!string.IsNullOrEmpty(tag) && !audit.LeakedHosts.Contains(tag))
                                     audit.LeakedHosts.Add(tag);
-                                string cid = GetStr(c, "id");
                                 if (!string.IsNullOrEmpty(cid))
                                     audit.LeakedConnIds.Add(cid);
                             }
