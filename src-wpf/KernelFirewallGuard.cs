@@ -18,6 +18,12 @@ namespace ClaudeGuardStudio
         private const string RuleV6Desktop = "ClaudeGuard_KernelKillSwitch_V6_Desktop";
         private const string RuleV4Cli     = "ClaudeGuard_KernelKillSwitch_V4_Cli";
         private const string RuleV6Cli     = "ClaudeGuard_KernelKillSwitch_V6_Cli";
+        private const string RuleV4BuiltIn = "ClaudeGuard_KernelKillSwitch_V4_BuiltInCode";
+        private const string RuleV6BuiltIn = "ClaudeGuard_KernelKillSwitch_V6_BuiltInCode";
+        private const string RuleV4Cowork  = "ClaudeGuard_KernelKillSwitch_V4_Cowork";
+        private const string RuleV6Cowork  = "ClaudeGuard_KernelKillSwitch_V6_Cowork";
+        private const string RuleV4Ssh     = "ClaudeGuard_KernelKillSwitch_V4_SshProxy";
+        private const string RuleV6Ssh     = "ClaudeGuard_KernelKillSwitch_V6_SshProxy";
 
         // All IPv4 addresses EXCEPT 10.0.0.0/8, 127.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, and 198.18.0.0/15 (Fake-IP TUN)
         private const string BlockedPublicIpv4Ranges =
@@ -86,6 +92,41 @@ namespace ClaudeGuardStudio
             return File.Exists(cli) ? cli : "";
         }
 
+        public static List<string> FindBuiltInClaudeCodeExes()
+        {
+            var found = new List<string>();
+            try
+            {
+                string dataDir = AccountManager.FindClaudeDataDir();
+                string codeRoot = Path.Combine(dataDir, "claude-code");
+                if (Directory.Exists(codeRoot))
+                {
+                    foreach (var f in Directory.EnumerateFiles(codeRoot, "claude.exe", SearchOption.AllDirectories))
+                    {
+                        found.Add(f);
+                    }
+                }
+            }
+            catch { }
+            return found;
+        }
+
+        public static string FindCoworkSvcExe()
+        {
+            string desktop = FindRealClaudeDesktopExe();
+            if (string.IsNullOrEmpty(desktop)) return "";
+            string p = Path.Combine(Path.GetDirectoryName(desktop), @"resources\cowork-svc.exe");
+            return File.Exists(p) ? p : "";
+        }
+
+        public static string FindClaudeSshProxyExe()
+        {
+            string desktop = FindRealClaudeDesktopExe();
+            if (string.IsNullOrEmpty(desktop)) return "";
+            string p = Path.Combine(Path.GetDirectoryName(desktop), @"resources\claude-ssh-proxy.exe");
+            return File.Exists(p) ? p : "";
+        }
+
         public static bool EnableKernelLock(out string summary)
         {
             DisableKernelLock();
@@ -99,8 +140,22 @@ namespace ClaudeGuardStudio
                     AddBlockRule(RuleV6Desktop, desktopExe, BlockedGlobalIpv6Range))
                 {
                     applied++;
-                    targets.Add("Claude Desktop");
+                    targets.Add("Desktop");
                 }
+            }
+
+            var builtInCodes = FindBuiltInClaudeCodeExes();
+            int biIdx = 0;
+            foreach (var biExe in builtInCodes)
+            {
+                string suf = biIdx == 0 ? "" : ("_" + biIdx);
+                if (AddBlockRule(RuleV4BuiltIn + suf, biExe, BlockedPublicIpv4Ranges) &&
+                    AddBlockRule(RuleV6BuiltIn + suf, biExe, BlockedGlobalIpv6Range))
+                {
+                    applied++;
+                    if (biIdx == 0) targets.Add("内置 Claude Code");
+                }
+                biIdx++;
             }
 
             string cliExe = FindRealClaudeCliExe();
@@ -110,15 +165,37 @@ namespace ClaudeGuardStudio
                     AddBlockRule(RuleV6Cli, cliExe, BlockedGlobalIpv6Range))
                 {
                     applied++;
-                    targets.Add("Claude Code CLI");
+                    targets.Add("CLI");
+                }
+            }
+
+            string coworkExe = FindCoworkSvcExe();
+            if (!string.IsNullOrEmpty(coworkExe))
+            {
+                if (AddBlockRule(RuleV4Cowork, coworkExe, BlockedPublicIpv4Ranges) &&
+                    AddBlockRule(RuleV6Cowork, coworkExe, BlockedGlobalIpv6Range))
+                {
+                    applied++;
+                    targets.Add("Cowork");
+                }
+            }
+
+            string sshExe = FindClaudeSshProxyExe();
+            if (!string.IsNullOrEmpty(sshExe))
+            {
+                if (AddBlockRule(RuleV4Ssh, sshExe, BlockedPublicIpv4Ranges) &&
+                    AddBlockRule(RuleV6Ssh, sshExe, BlockedGlobalIpv6Range))
+                {
+                    applied++;
+                    targets.Add("SSH-Proxy");
                 }
             }
 
             if (applied > 0)
             {
                 cachedLockActive = true;
-                summary = string.Format("WFP 内核硬锁已生效（{0}：物理直连公网 IPv4/IPv6 0ms 丢弃，仅放行 198.18 Fake-IP TUN 与 127.0.0.1）",
-                    string.Join(" + ", targets.ToArray()));
+                summary = string.Format("WFP 内核硬锁已生效（{0} 共 {1} 个内核目标：物理直连公网 IPv4/IPv6 0ms 丢弃）",
+                    string.Join(" + ", targets.ToArray()), applied);
                 return true;
             }
 
@@ -133,6 +210,17 @@ namespace ClaudeGuardStudio
             DeleteRuleQuietly(RuleV6Desktop);
             DeleteRuleQuietly(RuleV4Cli);
             DeleteRuleQuietly(RuleV6Cli);
+            DeleteRuleQuietly(RuleV4BuiltIn);
+            DeleteRuleQuietly(RuleV6BuiltIn);
+            for (int i = 1; i <= 5; i++)
+            {
+                DeleteRuleQuietly(RuleV4BuiltIn + "_" + i);
+                DeleteRuleQuietly(RuleV6BuiltIn + "_" + i);
+            }
+            DeleteRuleQuietly(RuleV4Cowork);
+            DeleteRuleQuietly(RuleV6Cowork);
+            DeleteRuleQuietly(RuleV4Ssh);
+            DeleteRuleQuietly(RuleV6Ssh);
             cachedLockActive = false;
         }
 

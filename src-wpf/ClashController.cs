@@ -377,7 +377,10 @@ namespace ClaudeGuardStudio
                         }
 
                         bool isClaudeDesktopProc = (proc == "claude-desktop.exe" || proc == "claude.exe" || proc == "claude" ||
+                                                    proc == "cowork-svc.exe" || proc == "claude-ssh-proxy.exe" ||
                                                     procPath.IndexOf("Claude_", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                    procPath.IndexOf("Claude-Data", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                    procPath.IndexOf("claude-code", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                                     procPath.IndexOf("AnthropicClaude", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                                     procPath.IndexOf(@"\.local\bin\claude", StringComparison.OrdinalIgnoreCase) >= 0);
 
