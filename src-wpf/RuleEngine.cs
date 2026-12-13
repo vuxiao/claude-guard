@@ -308,6 +308,7 @@ namespace ClaudeGuardStudio
             sb.AppendLine("ipv6: false");
             sb.AppendLine("unified-delay: true");
             sb.AppendLine("tcp-concurrent: true");
+            sb.AppendLine("find-process-mode: strict");
             sb.AppendLine("external-controller: " + CoreManager.BuiltInEndpoint);
             sb.AppendLine("secret: " + YamlQuote(CoreManager.GetBuiltInSecret()));
             sb.AppendLine("external-controller-cors:");

@@ -119,6 +119,7 @@ namespace ClaudeGuardStudio
         private TextBlock txtTrafficSummary;
         private TextBox txtLiveTrafficBox;
         private readonly HashSet<string> loggedTrafficConnIds = new HashSet<string>();
+        private readonly LinkedList<string> recentTrafficHistory = new LinkedList<string>();
         private readonly Queue<string> logLines = new Queue<string>();
         private const int MaxLogLines = 400;
 
@@ -214,7 +215,8 @@ namespace ClaudeGuardStudio
                         txtLogBox.ScrollToEnd();
                     }
                 }
-                AddLog("INFO", "Claude Guard 已启动（整机美区 AI 环境引擎）");
+                LoadRecentTrafficHistory();
+                AddLog("INFO", "Claude Guard 已启动");
 
                 // Subscribe to 0ms kernel unexpected-exit event (instant kill-switch without waiting for 5s timer!)
                 CoreManager.OnCoreUnexpectedExit += killed =>

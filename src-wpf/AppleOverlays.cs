@@ -136,7 +136,9 @@ namespace ClaudeGuardStudio
 
             var card = new Border
             {
-                Width = 390,
+                MinWidth = 360,
+                MaxWidth = 460,
+                Margin = new Thickness(24),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Background = Brushes.White,
@@ -147,17 +149,21 @@ namespace ClaudeGuardStudio
                 Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 30, ShadowDepth = 8, Direction = 270, Opacity = 0.14 }
             };
 
-            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
             var pulseDot = new Ellipse
             {
-                Width = 14,
-                Height = 14,
+                Width = 12,
+                Height = 12,
                 Fill = new SolidColorBrush(Color.FromRgb(0, 122, 255)),
-                Margin = new Thickness(0, 0, 14, 0),
-                VerticalAlignment = VerticalAlignment.Center
+                Margin = new Thickness(0, 4, 14, 0),
+                VerticalAlignment = VerticalAlignment.Top
             };
             activePulseDot = pulseDot;
             Motion.StartBreath(pulseDot);
+            Grid.SetColumn(pulseDot, 0);
 
             var txtStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             txtStack.Children.Add(new TextBlock
@@ -165,18 +171,20 @@ namespace ClaudeGuardStudio
                 Text = title,
                 FontSize = 15,
                 FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(Color.FromRgb(29, 29, 31))
+                Foreground = new SolidColorBrush(Color.FromRgb(29, 29, 31)),
+                TextWrapping = TextWrapping.Wrap
             });
             activeLoadingSub = new TextBlock
             {
                 Text = subtitle,
-                FontSize = 12,
+                FontSize = 12.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(110, 110, 115)),
-                Margin = new Thickness(0, 4, 0, 0),
+                Margin = new Thickness(0, 6, 0, 0),
                 TextWrapping = TextWrapping.Wrap,
-                MaxWidth = 300
+                LineHeight = 19
             };
             txtStack.Children.Add(activeLoadingSub);
+            Grid.SetColumn(txtStack, 1);
 
             row.Children.Add(pulseDot);
             row.Children.Add(txtStack);
@@ -217,8 +225,9 @@ namespace ClaudeGuardStudio
 
             var card = new Border
             {
-                Width = 410,
+                MinWidth = 360,
                 MaxWidth = 460,
+                Margin = new Thickness(24),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Background = Brushes.White,

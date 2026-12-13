@@ -885,7 +885,7 @@ namespace ClaudeGuardStudio
             txtLiveTrafficBox = new TextBox
             {
                 IsReadOnly = true,
-                Height = 165,
+                Height = 135,
                 Background = BrushOf("#F5F5F7"),
                 Foreground = BrushOf("#1D1D1F"),
                 BorderBrush = BrushOf("#EAECEF"),
@@ -896,7 +896,7 @@ namespace ClaudeGuardStudio
                 TextWrapping = TextWrapping.NoWrap,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Text = "暂无活跃连接（打开 Claude 后将实时显示每条接管记录）"
+                Text = "暂无连接记录（打开 Claude 后自动记录）"
             };
             trafficStack.Children.Add(txtLiveTrafficBox);
             var trafficCard = MakeAppleCard(trafficStack, new Thickness(18, 16, 18, 16), 16);
@@ -917,7 +917,7 @@ namespace ClaudeGuardStudio
             txtLogBox = new TextBox
             {
                 IsReadOnly = true,
-                Height = 190,
+                Height = 155,
                 Background = BrushOf("#F5F5F7"),
                 Foreground = BrushOf("#3A3A3C"),
                 BorderBrush = BrushOf("#EAECEF"),
@@ -968,11 +968,11 @@ namespace ClaudeGuardStudio
             if (txtAccountSub != null)
             {
                 if (currentAccountPlatform == AccountPlatform.ClaudeDesktop)
-                    txtAccountSub.Text = "Claude 桌面端（MSIX）A–D 独立登录态快照切换，自动归档当前账号并保留 MCP 与语言配置";
+                    txtAccountSub.Text = "桌面端 A–D 登录快照切换，保留 MCP 与配置";
                 else if (currentAccountPlatform == AccountPlatform.WebAllAi)
-                    txtAccountSub.Text = "A–D 四个物理隔离的 US-Chrome 环境（独立 Profile、Cookie 与防泄露配置），可并排登录多个 Claude 网页账号，彻底防 Cookie 关联";
+                    txtAccountSub.Text = "A–D 独立美区隔离浏览器，防 Cookie 关联";
                 else
-                    txtAccountSub.Text = "Claude Code CLI 独立凭据快照（仅切换登录认证，完好保留你的 skills、CLAUDE.md 与项目历史）";
+                    txtAccountSub.Text = "Claude Code 凭据切换，保留 skills 与项目配置";
             }
         }
 
@@ -1037,17 +1037,18 @@ namespace ClaudeGuardStudio
                     Foreground = BrushOf("#8E8E93"),
                     Margin = new Thickness(0, 2, 0, 0)
                 });
-                var bLine = AuditEngine.GetBaselineForSlot(capturedSlot);
+                var bLine = AuditEngine.GetBaselineForSlot(AccountManager.PlatformKey(capturedPlat) + ":" + capturedSlot)
+                            ?? AuditEngine.GetBaselineForSlot(capturedSlot);
                 if (bLine != null && !string.IsNullOrEmpty(bLine.ExitIp))
                 {
                     nStack.Children.Add(new TextBlock
                     {
-                        Text = string.Format("绑定基线：{0} · {1} · {2}", bLine.ExitIp, bLine.City, bLine.Asn),
-                        FontSize = 10.5,
+                        Text = string.Format("基线：{0} · {1}", bLine.ExitIp, bLine.City),
+                        FontSize = 11,
                         FontFamily = new FontFamily("Consolas"),
                         Foreground = BrushOf("#007AFF"),
                         Margin = new Thickness(0, 3, 0, 0),
-                        TextTrimming = TextTrimming.CharacterEllipsis
+                        TextWrapping = TextWrapping.Wrap
                     });
                 }
                 Grid.SetColumn(nStack, 1); top.Children.Add(nStack);

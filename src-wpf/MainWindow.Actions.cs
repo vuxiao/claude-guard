@@ -718,18 +718,40 @@ namespace ClaudeGuardStudio
             killSwitchTimer.Start();
         }
 
+        private void LoadRecentTrafficHistory()
+        {
+            try
+            {
+                if (!File.Exists(AuditEngine.ClaudeTrafficLogPath)) return;
+                var all = File.ReadAllLines(AuditEngine.ClaudeTrafficLogPath, Encoding.UTF8);
+                int start = Math.Max(0, all.Length - 50);
+                recentTrafficHistory.Clear();
+                for (int i = all.Length - 1; i >= start; i--)
+                {
+                    string s = all[i].Trim();
+                    if (!string.IsNullOrEmpty(s)) recentTrafficHistory.AddLast(s);
+                }
+                if (txtLiveTrafficBox != null && recentTrafficHistory.Count > 0)
+                    txtLiveTrafficBox.Text = string.Join(Environment.NewLine, recentTrafficHistory);
+            }
+            catch { }
+        }
+
         private void UpdateLiveTrafficPanel(ClashController.ClaudeTrafficAudit traffic, KernelFirewallGuard.OsKernelSocketAudit osSock)
         {
             if (traffic == null) return;
-            // Record every newly observed Claude connection to data\logs\claude-traffic.log
+            // Record every newly observed Claude connection to data\logs\claude-traffic.log AND in-memory feed
             foreach (var c in traffic.LiveConnections)
             {
                 if (!string.IsNullOrEmpty(c.Id) && loggedTrafficConnIds.Add(c.Id))
                 {
                     if (loggedTrafficConnIds.Count > 5000) loggedTrafficConnIds.Clear();
                     string tag = c.IsReject ? "REJECT" : (c.IsDirect ? "DIRECT-LEAK" : "PROXIED");
-                    AuditEngine.AppendClaudeTrafficLog(string.Format("[{0,-11}] {1}:{2} ({3}) | proc={4} | rule={5} | exit={6}",
-                        tag, c.Host, c.DestPort, c.Network, c.Process, c.Rule, c.ExitNode));
+                    string entry = string.Format("[{0,-11}] {1}:{2} ({3}) | {4} | {5} | 出口:{6}",
+                        tag, c.Host, c.DestPort, c.Network, c.Process, c.Rule, c.ExitNode);
+                    AuditEngine.AppendClaudeTrafficLog(entry);
+                    recentTrafficHistory.AddFirst(DateTime.Now.ToString("HH:mm:ss") + " " + entry);
+                    while (recentTrafficHistory.Count > 60) recentTrafficHistory.RemoveLast();
                 }
             }
 
@@ -743,27 +765,33 @@ namespace ClaudeGuardStudio
                 KernelFirewallGuard.IsKernelLockActiveCached ? "ON" : "OFF");
             txtTrafficSummary.Foreground = (traffic.DirectLeakConns > 0 || osPub > 0) ? BrushOf("#D92D20") : BrushOf("#1B8A3D");
 
-            if (traffic.LiveConnections.Count == 0)
-            {
-                txtLiveTrafficBox.Text = "暂无活跃连接（打开 Claude 后将实时显示每条接管记录）";
-                return;
-            }
-
             var sb = new StringBuilder();
-            foreach (var c in traffic.LiveConnections)
+            if (traffic.LiveConnections.Count > 0)
             {
-                string status = c.IsReject ? "[规则拦截]" : (c.IsDirect ? "[直连泄露]" : "[美区代理]");
-                sb.AppendLine(string.Format("{0} {1,-34} {2,-4} | {3,-18} | 出口: {4,-16} | 规则: {5} | ↑{6} ↓{7}",
-                    status,
-                    c.Host + ":" + c.DestPort,
-                    c.Network,
-                    c.Process,
-                    string.IsNullOrEmpty(c.ExitNode) ? "--" : c.ExitNode,
-                    string.IsNullOrEmpty(c.Rule) ? "--" : c.Rule,
-                    FormatBytesShort(c.UploadBytes),
-                    FormatBytesShort(c.DownloadBytes)));
+                foreach (var c in traffic.LiveConnections)
+                {
+                    string status = c.IsReject ? "● [拦截]" : (c.IsDirect ? "● [泄露]" : "● [美区]");
+                    sb.AppendLine(string.Format("{0} {1,-30} {2,-3} | {3,-14} | 出口:{4} | ↑{5} ↓{6}",
+                        status,
+                        c.Host + ":" + c.DestPort,
+                        c.Network,
+                        c.Process,
+                        string.IsNullOrEmpty(c.ExitNode) ? "--" : c.ExitNode,
+                        FormatBytesShort(c.UploadBytes),
+                        FormatBytesShort(c.DownloadBytes)));
+                }
             }
-            txtLiveTrafficBox.Text = sb.ToString().TrimEnd();
+            if (recentTrafficHistory.Count > 0)
+            {
+                if (sb.Length > 0) sb.AppendLine("--- 最近接管记录 ---");
+                int shown = 0;
+                foreach (var h in recentTrafficHistory)
+                {
+                    sb.AppendLine("○ " + h);
+                    if (++shown >= 30) break;
+                }
+            }
+            txtLiveTrafficBox.Text = sb.Length > 0 ? sb.ToString().TrimEnd() : "暂无连接记录（打开 Claude 后自动记录）";
         }
 
         private static string FormatBytesShort(long b)
@@ -792,8 +820,8 @@ namespace ClaudeGuardStudio
                 RestoreFromTray();
             if (string.IsNullOrEmpty(baseKey)) baseKey = "claude:" + AccountManager.GetActiveSlot(AccountPlatform.ClaudeDesktop);
             modal.ShowLoading(
-                "启动前实时安检与风控头校验 · " + targetLabel,
-                "正在现场复核 VPN/TUN · 出口 IP · 上次基线 · 边缘风控头(region/CF) · DNS 零泄露 · 时区 · IPv6...");
+                "启动前安检 · " + targetLabel,
+                "正在核验美区出口、基线一致、DNS 零泄露与边缘风控...");
 
             AuditEngine.PreLaunchGateResult gate;
             try
