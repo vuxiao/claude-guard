@@ -29,7 +29,8 @@ namespace ClaudeGuardStudio
         private UniformGrid launchGrid;
         private UniformGrid subsGrid;
         private UniformGrid accountGrid;
-        private Grid summaryBarGrid;
+        private UniformGrid summaryBarGrid;
+        private StackPanel heroActionsPanel;
         private readonly List<UniformGrid> nodeGrids = new List<UniformGrid>();
 
         // Custom overlays (ZERO native MessageBox / ZERO native menus)

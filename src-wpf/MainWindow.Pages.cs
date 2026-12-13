@@ -38,8 +38,10 @@ namespace ClaudeGuardStudio
                 Margin = new Thickness(2, 0, 0, 16)
             });
 
-            // 1. Bespoke Silky Light-Wave Hero Card
+            // 1. Bespoke Silky Light-Wave Hero Card (2-row fluid responsive layout)
             var heroGrid = new Grid();
+            heroGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            heroGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -92,10 +94,10 @@ namespace ClaudeGuardStudio
             txtHeroLocation = new TextBlock
             {
                 Text = "正在连接美区网络...",
-                FontSize = 22,
+                FontSize = 21,
                 FontWeight = FontWeights.Bold,
                 Foreground = BrushOf("#1D1D1F"),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             };
             txtHeroMeta = new TextBlock
             {
@@ -103,14 +105,15 @@ namespace ClaudeGuardStudio
                 FontSize = 12.5,
                 Foreground = BrushOf("#636369"),
                 Margin = new Thickness(0, 6, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             };
             heroInfo.Children.Add(txtHeroLocation);
             heroInfo.Children.Add(txtHeroMeta);
+            Grid.SetRow(heroInfo, 0);
             Grid.SetColumn(heroInfo, 1);
             heroGrid.Children.Add(heroInfo);
 
-            var heroActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+            heroActionsPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
             btnDashRefresh = new Button
             {
                 Style = (Style)FindResource("SecondaryButton"),
@@ -124,15 +127,16 @@ namespace ClaudeGuardStudio
             btnVpnToggle = new Button
             {
                 Style = (Style)FindResource("PrimaryButton"),
-                MinWidth = 150,
+                MinWidth = 148,
                 Content = "一键开启美区 AI 环境"
             };
             btnVpnToggle.Click += async (s, e) => await OnVpnToggleClickAsync();
 
-            heroActions.Children.Add(btnDashRefresh);
-            heroActions.Children.Add(btnVpnToggle);
-            Grid.SetColumn(heroActions, 2);
-            heroGrid.Children.Add(heroActions);
+            heroActionsPanel.Children.Add(btnDashRefresh);
+            heroActionsPanel.Children.Add(btnVpnToggle);
+            Grid.SetRow(heroActionsPanel, 0);
+            Grid.SetColumn(heroActionsPanel, 2);
+            heroGrid.Children.Add(heroActionsPanel);
 
             var heroCard = MakeAppleCard(heroGrid, new Thickness(26, 24, 26, 24), 18);
             var heroBgImg = LoadEmbeddedImage("hero-bg.jpg");
@@ -155,26 +159,14 @@ namespace ClaudeGuardStudio
             launchGrid.Children.Add(MakeAppLaunchTile("Claude Code",   "美西代理隔离终端",     Icons.Terminal, "#2C2C2E", () => OnLaunchCliClick()));
             stack.Children.Add(launchGrid);
 
-            // 4. Unified 3-Column Status Strip
+            // 4. Unified Responsive Status Strip (3 cols wide -> 1 col narrow, zero clipping!)
             stack.Children.Add(MakeAppleSectionTitle("实时状态"));
-            summaryBarGrid = new Grid();
-            summaryBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            summaryBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
-            summaryBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            summaryBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
-            summaryBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
+            summaryBarGrid = new UniformGrid { Columns = 3 };
             var col1 = MakeSummaryCell("DNS 与出口", out txtSumNode, out txtSumNodeSub, null);
-            var div1 = new Border { Background = BrushOf("#EFEFF4"), Margin = new Thickness(0, 6, 0, 6) };
             var col2 = MakeSummaryCell("美西本地时间", out txtSumClock, out txtSumClockSub, null);
-            var div2 = new Border { Background = BrushOf("#EFEFF4"), Margin = new Thickness(0, 6, 0, 6) };
             var col3 = MakeSummaryCell("环境审计", out txtSumAudit, out txtSumAuditSub, () => { navAudit.IsChecked = true; });
-
-            Grid.SetColumn(col1, 0); Grid.SetColumn(div1, 1);
-            Grid.SetColumn(col2, 2); Grid.SetColumn(div2, 3);
-            Grid.SetColumn(col3, 4);
-            summaryBarGrid.Children.Add(col1); summaryBarGrid.Children.Add(div1);
-            summaryBarGrid.Children.Add(col2); summaryBarGrid.Children.Add(div2);
+            summaryBarGrid.Children.Add(col1);
+            summaryBarGrid.Children.Add(col2);
             summaryBarGrid.Children.Add(col3);
 
             stack.Children.Add(MakeAppleCard(summaryBarGrid, new Thickness(12, 16, 12, 16), 16));
@@ -208,7 +200,7 @@ namespace ClaudeGuardStudio
                 FontSize = 11.5,
                 Foreground = BrushOf("#8E8E93"),
                 Margin = new Thickness(0, 3, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             });
             Grid.SetColumn(sp, 1);
             g.Children.Add(sp);
@@ -234,18 +226,18 @@ namespace ClaudeGuardStudio
             valTxt = new TextBlock
             {
                 Text = "--",
-                FontSize = 16.5,
+                FontSize = 16,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = BrushOf("#1D1D1F"),
                 Margin = new Thickness(0, 6, 0, 3),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             };
             subTxt = new TextBlock
             {
                 Text = "等待检测",
                 FontSize = 11.5,
                 Foreground = BrushOf("#6E6E73"),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             };
             sp.Children.Add(valTxt);
             sp.Children.Add(subTxt);
@@ -673,7 +665,7 @@ namespace ClaudeGuardStudio
             var allChecks = AuditEngine.CreateInitialChecks();
             foreach (var c in allChecks) checkResults[c.Key] = c;
 
-            txtAuditMeta = new TextBlock { Text = string.Format("{0} 项 2026-12 标准全并行检测（含边缘风控头、DIRECT 透传与版本指纹面）", allChecks.Count), FontSize = 12.5, Foreground = BrushOf("#6E6E73"), Margin = new Thickness(0, 4, 0, 0) };
+            txtAuditMeta = new TextBlock { Text = string.Format("{0} 项 2026-12 标准全并行检测（含边缘风控头、DIRECT 透传与版本指纹面）", allChecks.Count), FontSize = 12.5, Foreground = BrushOf("#6E6E73"), Margin = new Thickness(0, 4, 12, 0), TextWrapping = TextWrapping.Wrap };
             tStack.Children.Add(txtAuditMeta);
             Grid.SetColumn(tStack, 0); topGrid.Children.Add(tStack);
 
@@ -715,11 +707,11 @@ namespace ClaudeGuardStudio
                 };
 
                 var g = new Grid();
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(188) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(168) });
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var titleTxt = new TextBlock { Text = chk.Title, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#1D1D1F"), VerticalAlignment = VerticalAlignment.Center };
+                var titleTxt = new TextBlock { Text = chk.Title, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#1D1D1F"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
                 Grid.SetColumn(titleTxt, 0); g.Children.Add(titleTxt);
 
                 var detailTxt = new TextBlock
@@ -728,7 +720,7 @@ namespace ClaudeGuardStudio
                     FontSize = 12.2,
                     Foreground = BrushOf("#6E6E73"),
                     VerticalAlignment = VerticalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(8, 0, 12, 0)
                 };
                 Grid.SetColumn(detailTxt, 1); g.Children.Add(detailTxt);
@@ -849,7 +841,7 @@ namespace ClaudeGuardStudio
                 FontWeight = FontWeights.Medium,
                 Foreground = BrushOf("#1B8A3D"),
                 VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             };
             var trafficBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var btnOpenTrafficLog = new Button
@@ -1163,9 +1155,25 @@ namespace ClaudeGuardStudio
         private void UpdateResponsiveColumns()
         {
             double w = Math.Max(320, this.ActualWidth - 222);
-            if (launchGrid != null)   launchGrid.Columns   = w >= 720 ? 3 : 1;
-            if (subsGrid != null)     subsGrid.Columns     = w >= 660 ? 2 : 1;
-            if (accountGrid != null)  accountGrid.Columns  = w >= 660 ? 2 : 1;
+            if (heroActionsPanel != null)
+            {
+                if (w >= 680)
+                {
+                    Grid.SetRow(heroActionsPanel, 0);
+                    Grid.SetColumn(heroActionsPanel, 2);
+                    heroActionsPanel.Margin = new Thickness(16, 0, 0, 0);
+                }
+                else
+                {
+                    Grid.SetRow(heroActionsPanel, 1);
+                    Grid.SetColumn(heroActionsPanel, 1);
+                    heroActionsPanel.Margin = new Thickness(0, 14, 0, 0);
+                }
+            }
+            if (summaryBarGrid != null) summaryBarGrid.Columns = w >= 660 ? 3 : 1;
+            if (launchGrid != null)     launchGrid.Columns     = w >= 700 ? 3 : 1;
+            if (subsGrid != null)       subsGrid.Columns       = w >= 640 ? 2 : 1;
+            if (accountGrid != null)    accountGrid.Columns    = w >= 640 ? 2 : 1;
             foreach (var ng in nodeGrids) ng.Columns = w >= 780 ? 3 : (w >= 500 ? 2 : 1);
         }
 
