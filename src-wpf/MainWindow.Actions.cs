@@ -1312,6 +1312,20 @@ namespace ClaudeGuardStudio
             Motion.FadeSlideIn(pageHost, 8, 180);
         }
 
+        public void WakeUpFromSecondInstance()
+        {
+            this.Dispatcher.BeginInvoke((Action)(() =>
+            {
+                RestoreFromTray();
+                this.Topmost = true;
+                this.Topmost = false;
+                this.Activate();
+                this.Focus();
+                if (toast != null)
+                    toast.Show("Claude Guard 已在运行，已为你唤起窗口", "info");
+            }));
+        }
+
         private void MainWindow_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             if (!allowRealExit && chkKillSwitch != null && chkKillSwitch.IsChecked == true)

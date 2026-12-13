@@ -16,6 +16,8 @@ namespace ClaudeGuardStudio
     public class StudioApp : Application
     {
         private static Mutex singleInstanceMutex;
+        private static EventWaitHandle wakeUpEvent;
+        private const string WakeUpEventName = "Local\\ClaudeGuardStudio_WakeUpEvent";
 
         [STAThread]
         public static void Main(string[] args)
@@ -40,13 +42,19 @@ namespace ClaudeGuardStudio
             singleInstanceMutex = new Mutex(true, "Local\\ClaudeGuardStudio_WPF_SingleInstance", out createdNew);
             if (!createdNew)
             {
-                MessageBox.Show(
-                    "Claude Guard Studio 已在运行中（请查看右下角系统托盘图标）。",
-                    "已在运行",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                // Silently wake and focus the already-running instance (ZERO ugly native MessageBox!)
+                try
+                {
+                    using (var ev = EventWaitHandle.OpenExisting(WakeUpEventName))
+                    {
+                        ev.Set();
+                    }
+                }
+                catch { }
                 return;
             }
+
+            wakeUpEvent = new EventWaitHandle(false, EventResetMode.AutoReset, WakeUpEventName);
 
             var app = new StudioApp();
             app.RegisterGlobalExceptionHandlers();
@@ -54,7 +62,24 @@ namespace ClaudeGuardStudio
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             var win = new MainWindow();
             app.MainWindow = win;
+
+            var wakeThread = new Thread(() =>
+            {
+                while (true)
+                {
+                    try
+                    {
+                        wakeUpEvent.WaitOne();
+                        win.WakeUpFromSecondInstance();
+                    }
+                    catch { break; }
+                }
+            });
+            wakeThread.IsBackground = true;
+            wakeThread.Start();
+
             app.Run(win);
+            try { wakeUpEvent.Close(); } catch { }
             GC.KeepAlive(singleInstanceMutex);
         }
 
