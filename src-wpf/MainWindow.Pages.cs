@@ -151,12 +151,12 @@ namespace ClaudeGuardStudio
             heroCard.Margin = new Thickness(0, 0, 0, 22);
             stack.Children.Add(heroCard);
 
-            // 2. Clean Quick Launch Section (Claude-focused 3 tiles)
+            // 2. Clean Quick Launch Section (Claude-focused 3 tiles with live process status)
             stack.Children.Add(MakeAppleSectionTitle("快速启动"));
             launchGrid = new UniformGrid { Columns = 3, Margin = new Thickness(-7, 0, -7, 22) };
-            launchGrid.Children.Add(MakeAppLaunchTile("Claude 桌面端", "安检启动 · 零代理透传", Icons.Rocket,   "#E07A57", () => OnLaunchClaudeClick()));
-            launchGrid.Children.Add(MakeAppLaunchTile("Claude 网页版", "独立美区隔离浏览器",   Icons.Globe,    "#007AFF", () => OnLaunchChromeClick()));
-            launchGrid.Children.Add(MakeAppLaunchTile("Claude Code",   "美区隔离终端",         Icons.Terminal, "#2C2C2E", () => OnLaunchCliClick()));
+            launchGrid.Children.Add(MakeAppLaunchTile("Claude 桌面端", "安检启动 · 零代理透传", Icons.Rocket,   "#E07A57", out txtLaunchDesktopSub, () => OnLaunchClaudeClick()));
+            launchGrid.Children.Add(MakeAppLaunchTile("Claude 网页版", "独立美区隔离浏览器",   Icons.Globe,    "#007AFF", out txtLaunchWebSub,     () => OnLaunchChromeClick()));
+            launchGrid.Children.Add(MakeAppLaunchTile("Claude Code",   "美区隔离终端",         Icons.Terminal, "#2C2C2E", out txtLaunchCliSub,     () => OnLaunchCliClick()));
             stack.Children.Add(launchGrid);
 
             // 4. Unified Responsive Status Strip (3 cols wide -> 1 col narrow, zero clipping!)
@@ -173,7 +173,7 @@ namespace ClaudeGuardStudio
             return WrapPageContainer(stack);
         }
 
-        private Border MakeAppLaunchTile(string title, string sub, string iconData, string badgeHex, Action onClick)
+        private Border MakeAppLaunchTile(string title, string sub, string iconData, string badgeHex, out TextBlock subBlock, Action onClick)
         {
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -194,14 +194,15 @@ namespace ClaudeGuardStudio
 
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             sp.Children.Add(new TextBlock { Text = title, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#1D1D1F") });
-            sp.Children.Add(new TextBlock
+            subBlock = new TextBlock
             {
                 Text = sub,
                 FontSize = 11.5,
                 Foreground = BrushOf("#8E8E93"),
                 Margin = new Thickness(0, 3, 0, 0),
                 TextWrapping = TextWrapping.Wrap
-            });
+            };
+            sp.Children.Add(subBlock);
             Grid.SetColumn(sp, 1);
             g.Children.Add(sp);
 
@@ -525,8 +526,11 @@ namespace ClaudeGuardStudio
             try
             {
                 cachedGroups = await ClashController.GetProxyGroupsAsync();
+                if (cachedGroups != null && cachedGroups.Count > 0)
+                    liveActiveNodeName = cachedGroups[0].CurrentNode ?? "";
                 RenderClashNodes();
-                txtNodesStatus.Text = string.Format("共 {0} 个策略组 · 点击卡片秒切节点", cachedGroups.Count);
+                txtNodesStatus.Text = string.Format("共 {0} 个策略组 · 当前主力：{1} · 点击卡片秒切",
+                    cachedGroups.Count, string.IsNullOrEmpty(liveActiveNodeName) ? "--" : liveActiveNodeName);
             }
             catch (Exception ex) { txtNodesStatus.Text = "等待内核就绪：" + ex.Message; }
         }

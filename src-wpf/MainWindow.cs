@@ -81,6 +81,9 @@ namespace ClaudeGuardStudio
         private TextBlock txtSumClockSub;
         private TextBlock txtSumAudit;
         private TextBlock txtSumAuditSub;
+        private TextBlock txtLaunchDesktopSub;
+        private TextBlock txtLaunchWebSub;
+        private TextBlock txtLaunchCliSub;
 
         // Subscriptions page
         private TextBox txtSubName;
@@ -137,6 +140,13 @@ namespace ClaudeGuardStudio
         private int accountRefreshGen = 0;
         private bool allowRealExit = false;
         private bool killSwitchTriggered = false;
+        private int livePingMs = 0;
+        private int liveClaudeConns = 0;
+        private string liveActiveNodeName = "";
+        private DateTime lastLiveSyncUtc = DateTime.MinValue;
+        private DateTime lastLocalAuditUtc = DateTime.MinValue;
+        private DateTime lastNetHeartbeatUtc = DateTime.MinValue;
+        private bool netHeartbeatBusy = false;
 
         private DispatcherTimer clockTimer;
         private DispatcherTimer killSwitchTimer;
@@ -278,6 +288,8 @@ namespace ClaudeGuardStudio
                 currentRoutingMode = await tMode;
                 UpdateRoutingModeButtonsUI();
                 await Task.WhenAll(tAudit, tNodes);
+                lastNetHeartbeatUtc = DateTime.UtcNow;
+                TriggerLiveNetworkHeartbeatAsync();
             };
         }
 

@@ -106,6 +106,68 @@ namespace ClaudeGuardStudio
             catch { return false; }
         }
 
+        public class LiveAppStates
+        {
+            public bool DesktopRunning;
+            public int DesktopProcessCount;
+            public bool WebRunning;
+            public bool CliRunning;
+            public int CliProcessCount;
+        }
+
+        /// <summary>
+        /// Ultra-fast (<1ms, zero PowerShell/WMI) live process status for Claude Desktop, US-Chrome, and Claude Code CLI.
+        /// </summary>
+        public static LiveAppStates GetLiveAppStates()
+        {
+            var st = new LiveAppStates();
+            try
+            {
+                foreach (var p in Process.GetProcessesByName("claude"))
+                {
+                    try
+                    {
+                        if (IsClaudeCliProcess(p)) { st.CliRunning = true; st.CliProcessCount++; }
+                        else { st.DesktopRunning = true; st.DesktopProcessCount++; }
+                    }
+                    catch { st.DesktopRunning = true; st.DesktopProcessCount++; }
+                    finally { try { p.Dispose(); } catch { } }
+                }
+                foreach (var p in Process.GetProcessesByName("claude-desktop"))
+                {
+                    try { st.DesktopRunning = true; st.DesktopProcessCount++; }
+                    finally { try { p.Dispose(); } catch { } }
+                }
+            }
+            catch { }
+
+            // Check if isolated US-Chrome profile is actively locked (0.1ms file-share test, zero WMI overhead)
+            try
+            {
+                string webRoot = WebProfilesRoot;
+                if (Directory.Exists(webRoot))
+                {
+                    foreach (var slot in Slots)
+                    {
+                        string lockPath = Path.Combine(webRoot, "Slot-" + slot, "lockfile");
+                        if (!File.Exists(lockPath)) continue;
+                        try
+                        {
+                            using (new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                        }
+                        catch (IOException)
+                        {
+                            st.WebRunning = true;
+                            break;
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            return st;
+        }
+
         public static int StopClaudeCodeProcesses()
         {
             int killed = 0;

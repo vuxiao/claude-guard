@@ -722,6 +722,77 @@ namespace ClaudeGuardStudio
             return true;
         }
 
+        public class LiveHeartbeatResult
+        {
+            public bool Ok;
+            public string Ip = "";
+            public string Loc = "";
+            public string Colo = "";
+            public long ElapsedMs;
+            public CheckResult TlsCheck;
+        }
+
+        /// <summary>
+        /// Zero-external-traffic instant local checks (~15ms total) for continuous 2s real-time audit sync.
+        /// </summary>
+        public static async Task<List<CheckResult>> RunLocalLiveChecksAsync(AuditSnapshot snap)
+        {
+            if (snap == null) snap = new AuditSnapshot();
+            var tProxy    = CheckProxyAsync(snap);
+            var tTun      = CheckTunAsync(snap);
+            var tTz       = CheckTimezoneAsync();
+            var tLocale   = CheckLocaleAsync();
+            var tIpv6     = CheckIpv6Async();
+            var tRules    = CheckClashRulesAsync();
+            var tProxySig = tTun.ContinueWith(t => CheckProxySignatureStealth(snap));
+            var tAuth     = CheckAuthHygieneAsync();
+
+            await Task.WhenAll(tProxy, tTun, tTz, tLocale, tIpv6, tRules, tProxySig, tAuth).ConfigureAwait(false);
+            return new List<CheckResult>
+            {
+                tProxy.Result, tTun.Result, tTz.Result, tLocale.Result,
+                tIpv6.Result, tRules.Result, tProxySig.Result, tAuth.Result
+            };
+        }
+
+        /// <summary>
+        /// Single ultra-fast Cloudflare Trace probe (~120ms, no rate limit) for live PoP / TLS / Exit-IP drift detection.
+        /// </summary>
+        public static async Task<LiveHeartbeatResult> RunLiveCfHeartbeatAsync(AuditSnapshot snap)
+        {
+            if (snap == null) snap = new AuditSnapshot();
+            var sw = Stopwatch.StartNew();
+            var info = await FetchCloudflareTraceAsync(snap).ConfigureAwait(false);
+            sw.Stop();
+
+            var tlsRes = new CheckResult("tls", "TLS / CF 链路特征", false) { ElapsedMs = sw.ElapsedMilliseconds };
+            if (!info.Ok)
+            {
+                tlsRes.Level = CheckLevel.Warn;
+                tlsRes.Detail = "Cloudflare Trace 不可达: " + info.Error;
+            }
+            else if (!string.Equals(info.Warp, "off", StringComparison.OrdinalIgnoreCase))
+            {
+                tlsRes.Level = CheckLevel.Warn;
+                tlsRes.Detail = string.Format("检测到 WARP={0} · colo={1} · {2}", info.Warp, info.Colo, info.Tls);
+            }
+            else
+            {
+                tlsRes.Level = CheckLevel.Ok;
+                tlsRes.Detail = string.Format("{0} · {1} · PoP {2} (loc={3}) · WARP=off", info.Tls, info.Kex, info.Colo, info.Loc);
+            }
+
+            return new LiveHeartbeatResult
+            {
+                Ok = info.Ok,
+                Ip = info.Ip ?? "",
+                Loc = info.Loc ?? "",
+                Colo = info.Colo ?? "",
+                ElapsedMs = sw.ElapsedMilliseconds,
+                TlsCheck = tlsRes
+            };
+        }
+
         private static bool IsPortOpen(string host, int port, int timeoutMs)
         {
             try

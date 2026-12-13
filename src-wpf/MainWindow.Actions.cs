@@ -166,10 +166,10 @@ namespace ClaudeGuardStudio
 
         private void UpdateHeroAndSummary(long totalMs)
         {
+            lastLiveSyncUtc = DateTime.UtcNow;
             int ok = checkResults.Values.Count(c => c.Level == CheckLevel.Ok);
             int warn = checkResults.Values.Count(c => c.Level == CheckLevel.Warn);
             int fail = checkResults.Values.Count(c => c.Level == CheckLevel.Fail);
-            int total = Math.Max(1, checkResults.Count);
 
             int score = Math.Max(0, 100 - fail * 22 - warn * 6);
             Color arcCol = fail > 0
@@ -177,7 +177,25 @@ namespace ClaudeGuardStudio
                 : (warn > 0 ? Color.FromRgb(255, 149, 0) : Color.FromRgb(52, 199, 89));
             AnimateScoreRing(score, arcCol);
 
-            double sec = totalMs / 1000.0;
+            txtHeroLocation.Text = !string.IsNullOrEmpty(currentSnap.ExitCity)
+                ? string.Format("{0}, {1}", currentSnap.ExitCity, currentSnap.ExitCountry)
+                : (!string.IsNullOrEmpty(currentSnap.ExitIp) ? currentSnap.ExitIp : "未连接美区 VPN");
+
+            RefreshLiveTelemetryUI(totalMs);
+        }
+
+        private void RefreshLiveTelemetryUI(long lastAuditMs = -1)
+        {
+            if (isChecking || checkResults.Count == 0) return;
+            int ok = checkResults.Values.Count(c => c.Level == CheckLevel.Ok);
+            int warn = checkResults.Values.Count(c => c.Level == CheckLevel.Warn);
+            int fail = checkResults.Values.Count(c => c.Level == CheckLevel.Fail);
+            int total = Math.Max(1, checkResults.Count);
+
+            string pingPart = livePingMs > 0 ? (livePingMs + "ms") : "";
+            string connPart = liveClaudeConns > 0 ? (liveClaudeConns + " 条连接") : "";
+            string syncAge = FormatSyncAge(lastLiveSyncUtc);
+
             if (fail > 0)
             {
                 txtScoreLabel.Text = "需处理";
@@ -189,30 +207,96 @@ namespace ClaudeGuardStudio
             {
                 txtScoreLabel.Text = (warn > 0) ? "已保护" : "纯净满分";
                 topStatusDot.Fill = BrushOf("#34C759");
-                txtTopStatus.Text = string.Format("{0}, {1} · 已保护", currentSnap.ExitCity, currentSnap.ExitCountry);
+                var pillParts = new List<string>();
+                if (!string.IsNullOrEmpty(currentSnap.ExitCity))
+                    pillParts.Add(string.Format("{0}, {1}", currentSnap.ExitCity, currentSnap.ExitCountry));
+                else
+                    pillParts.Add("美区已保护");
+                if (!string.IsNullOrEmpty(pingPart)) pillParts.Add(pingPart);
+                if (!string.IsNullOrEmpty(connPart)) pillParts.Add(connPart);
+                else pillParts.Add("实时护航");
+                txtTopStatus.Text = string.Join(" · ", pillParts.ToArray());
                 txtTopStatus.Foreground = BrushOf("#1B8A3D");
             }
 
-            txtHeroLocation.Text = !string.IsNullOrEmpty(currentSnap.ExitCity)
-                ? string.Format("{0}, {1}", currentSnap.ExitCity, currentSnap.ExitCountry)
-                : (!string.IsNullOrEmpty(currentSnap.ExitIp) ? currentSnap.ExitIp : "未连接美区 VPN");
-            txtHeroMeta.Text = string.Format("{0} · {1} · CF {2}",
-                string.IsNullOrEmpty(currentSnap.ExitIp) ? "--" : currentSnap.ExitIp,
-                string.IsNullOrEmpty(currentSnap.ExitOrg) ? "待探测" : currentSnap.ExitOrg,
-                string.IsNullOrEmpty(currentSnap.CfColo) ? "--" : currentSnap.CfColo);
+            var metaParts = new List<string>();
+            metaParts.Add(string.IsNullOrEmpty(currentSnap.ExitIp) ? "--" : currentSnap.ExitIp);
+            if (!string.IsNullOrEmpty(currentSnap.CfColo)) metaParts.Add("CF " + currentSnap.CfColo);
+            if (!string.IsNullOrEmpty(pingPart)) metaParts.Add("延迟 " + pingPart);
+            metaParts.Add(liveClaudeConns > 0 ? ("活跃 " + liveClaudeConns + " 条") : "WFP " + (KernelFirewallGuard.IsKernelLockActiveCached ? "ON" : "OFF"));
+            txtHeroMeta.Text = string.Join(" · ", metaParts.ToArray());
 
             txtSumNode.Text = !string.IsNullOrEmpty(currentSnap.DnsGeo) && currentSnap.DnsGeo.IndexOf("United States", StringComparison.OrdinalIgnoreCase) >= 0
                 ? "零泄露 · 美国"
                 : (string.IsNullOrEmpty(currentSnap.DnsGeo) ? "检测中" : "需关注");
-            txtSumNodeSub.Text = string.IsNullOrEmpty(currentSnap.DnsGeo) ? "--" : currentSnap.DnsGeo;
+            string dnsBase = string.IsNullOrEmpty(currentSnap.DnsGeo) ? "--" : currentSnap.DnsGeo;
+            txtSumNodeSub.Text = !string.IsNullOrEmpty(pingPart) ? (dnsBase + " · " + pingPart) : dnsBase;
 
             txtSumAudit.Text = string.Format("{0} / {1} 通过", ok, total);
             txtSumAuditSub.Text = fail > 0
                 ? string.Format("{0} 项异常 · 点击查看 →", fail)
-                : string.Format("查看全部 {0} 项详情 →", total);
+                : string.Format("实时守护中 · {0} →", syncAge);
 
             if (txtAuditMeta != null)
-                txtAuditMeta.Text = string.Format("最近体检耗时 {0:F2} 秒 · 通过 {1} · 提示 {2} · 异常 {3}", sec, ok, warn, fail);
+            {
+                string extra = lastAuditMs > 0 ? string.Format("（全量 {0:F1}s）", lastAuditMs / 1000.0) : "";
+                txtAuditMeta.Text = string.Format("实时守护中 · {0}{1} · 通过 {2} · 提示 {3} · 异常 {4}", syncAge, extra, ok, warn, fail);
+            }
+        }
+
+        private static string FormatSyncAge(DateTime utc)
+        {
+            if (utc == DateTime.MinValue) return "等待同步";
+            int sec = (int)Math.Max(0, (DateTime.UtcNow - utc).TotalSeconds);
+            if (sec <= 2) return "刚刚同步";
+            if (sec < 60) return sec + " 秒前同步";
+            return (sec / 60) + " 分钟前同步";
+        }
+
+        private void UpdateQuickLaunchLiveBadges(AccountManager.LiveAppStates st, int claudeConns)
+        {
+            if (st == null) return;
+            if (txtLaunchDesktopSub != null)
+            {
+                if (st.DesktopRunning)
+                {
+                    txtLaunchDesktopSub.Text = claudeConns > 0
+                        ? string.Format("● 运行中 · {0} 条美区连接", claudeConns)
+                        : "● 运行中 · L3 透明护航";
+                    txtLaunchDesktopSub.Foreground = BrushOf("#1B8A3D");
+                }
+                else
+                {
+                    txtLaunchDesktopSub.Text = "未运行 · 安检启动";
+                    txtLaunchDesktopSub.Foreground = BrushOf("#8E8E93");
+                }
+            }
+            if (txtLaunchWebSub != null)
+            {
+                if (st.WebRunning)
+                {
+                    txtLaunchWebSub.Text = "● 隔离浏览器运行中";
+                    txtLaunchWebSub.Foreground = BrushOf("#007AFF");
+                }
+                else
+                {
+                    txtLaunchWebSub.Text = "未运行 · 独立美区浏览器";
+                    txtLaunchWebSub.Foreground = BrushOf("#8E8E93");
+                }
+            }
+            if (txtLaunchCliSub != null)
+            {
+                if (st.CliRunning)
+                {
+                    txtLaunchCliSub.Text = string.Format("● 终端运行中 ({0})", Math.Max(1, st.CliProcessCount));
+                    txtLaunchCliSub.Foreground = BrushOf("#1B8A3D");
+                }
+                else
+                {
+                    txtLaunchCliSub.Text = "未运行 · 美区隔离终端";
+                    txtLaunchCliSub.Foreground = BrushOf("#8E8E93");
+                }
+            }
         }
 
         private Geometry BuildArcGeometry(double cx, double cy, double r, double angleDeg)
@@ -564,11 +648,18 @@ namespace ClaudeGuardStudio
         private void SetupTimers()
         {
             clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            clockTimer.Tick += (s, e) => UpdateUsClock();
+            clockTimer.Tick += (s, e) =>
+            {
+                UpdateUsClock();
+                if (!isChecking && lastObservedTunnelUp && checkResults.Count > 0)
+                    RefreshLiveTelemetryUI();
+            };
             clockTimer.Start();
             UpdateUsClock();
 
-            killSwitchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            // 1-second real-time engine: live traffic, live OS kernel sockets, live app badges,
+            // 2-second instant local audit sync (8 checks), and 15-second live CF/Ping/IP-drift heartbeat.
+            killSwitchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             killSwitchTimer.Tick += async (s, e) =>
             {
                 if (sentinelBusy) return;
@@ -583,13 +674,15 @@ namespace ClaudeGuardStudio
                         var pc = SystemEnvironmentManager.InspectStatus();
                         string r;
                         bool ok = AuditEngine.QuickCheckProxyAndTun(out r);
-                        return Tuple.Create(m, pc, ok, r);
+                        var apps = AccountManager.GetLiveAppStates();
+                        return Tuple.Create(m, pc, ok, r, apps);
                     });
 
                     VpnRuntimeMode liveMode = liveProbe.Item1;
                     WholePcStatus livePc = liveProbe.Item2;
                     bool tunOk = liveProbe.Item3;
                     string tunReason = liveProbe.Item4;
+                    var appStates = liveProbe.Item5;
 
                     // Always keep Sidebar VPN Mode + Hero Button 100% live-synced!
                     if (btnVpnToggle != null && btnVpnToggle.IsEnabled)
@@ -602,12 +695,14 @@ namespace ClaudeGuardStudio
 
                     if (!tunOk)
                     {
+                        livePingMs = 0;
+                        liveClaudeConns = 0;
+                        UpdateQuickLaunchLiveBadges(appStates, 0);
                         if (txtSidebarSentinel != null)
                         {
                             txtSidebarSentinel.Text = "● 隧道中断 · 哨兵警戒";
                             txtSidebarSentinel.Foreground = BrushOf("#D92D20");
                         }
-                        // Immediately reflect disconnected state on Top Pill, Hero Card & Summary (never leave stale 100/San Jose!)
                         if (!isChecking)
                         {
                             topStatusDot.Fill = BrushOf("#FF3B30");
@@ -648,14 +743,46 @@ namespace ClaudeGuardStudio
                         }
                     }
 
-                    // Real-time Mihomo /connections + Windows OS Kernel TCP Table audit (both off UI thread!)
+                    // 1-second real-time Mihomo /connections + Windows OS Kernel TCP/UDP Table audit
                     var tTraffic = ClashController.InspectClaudeConnectionsAsync();
                     var tOsSock  = Task.Run(() => KernelFirewallGuard.InspectOsClaudeTcpSockets());
                     await Task.WhenAll(tTraffic, tOsSock);
                     var traffic = tTraffic.Result;
                     var osSock  = tOsSock.Result;
+                    liveClaudeConns = traffic.ApiOk ? traffic.LiveConnections.Count : 0;
+                    UpdateQuickLaunchLiveBadges(appStates, liveClaudeConns);
+                    if (traffic.ApiOk)
+                        UpdateLiveTrafficPanel(traffic, osSock);
+
+                    // 2-second instant local audit sync (8 zero-network checks: proxy, tun, tz, locale, ipv6, rules, proxysig, auth)
+                    if (!isChecking && checkResults.Count > 0 && (DateTime.UtcNow - lastLocalAuditUtc).TotalSeconds >= 2.0)
+                    {
+                        lastLocalAuditUtc = DateTime.UtcNow;
+                        var localChecks = await AuditEngine.RunLocalLiveChecksAsync(currentSnap);
+                        bool scoreChanged = false;
+                        foreach (var c in localChecks)
+                        {
+                            CheckResult prev;
+                            if (!checkResults.TryGetValue(c.Key, out prev) || prev.Level != c.Level)
+                                scoreChanged = true;
+                            checkResults[c.Key] = c;
+                            UpdateAuditRowUI(c);
+                        }
+                        lastLiveSyncUtc = DateTime.UtcNow;
+                        if (scoreChanged)
+                            UpdateHeroAndSummary(-1);
+                        else
+                            RefreshLiveTelemetryUI();
+                    }
+
+                    // 15-second lightweight network heartbeat (active node live ping + Cloudflare Trace + Exit IP drift detection)
+                    if (!isChecking && !netHeartbeatBusy && (DateTime.UtcNow - lastNetHeartbeatUtc).TotalSeconds >= 15.0)
+                    {
+                        lastNetHeartbeatUtc = DateTime.UtcNow;
+                        TriggerLiveNetworkHeartbeatAsync();
+                    }
+
                     if (!traffic.ApiOk) return;
-                    UpdateLiveTrafficPanel(traffic, osSock);
 
                     if (osSock.DirectPublicSockets > 0 && modeNow != "direct")
                     {
@@ -674,7 +801,6 @@ namespace ClaudeGuardStudio
                     if (traffic.DirectLeakConns > 0)
                     {
                         string leaked = string.Join(", ", traffic.LeakedHosts.ToArray());
-                        // Immediately sever every leaking DIRECT connection at Mihomo kernel level (0 extra bytes leaked!)
                         if (modeNow != "direct" && traffic.LeakedConnIds.Count > 0)
                         {
                             var severTasks = traffic.LeakedConnIds.Select(id => ClashController.CloseConnectionByIdAsync(id)).ToArray();
@@ -706,9 +832,8 @@ namespace ClaudeGuardStudio
                     {
                         if (txtSidebarSentinel != null)
                         {
-                            bool claudeUp = await Task.Run(() => AccountManager.IsClaudeRunning());
-                            txtSidebarSentinel.Text = claudeUp ? "● Claude 在线 · 全美区 L3 护航" : "● L3 TUN 透明哨兵 · 0 泄露";
-                            txtSidebarSentinel.Foreground = claudeUp ? BrushOf("#1B8A3D") : BrushOf("#6E6E73");
+                            txtSidebarSentinel.Text = appStates.DesktopRunning ? "● Claude 在线 · 全美区 L3 护航" : "● L3 TUN 透明哨兵 · 0 泄露";
+                            txtSidebarSentinel.Foreground = appStates.DesktopRunning ? BrushOf("#1B8A3D") : BrushOf("#6E6E73");
                         }
                     }
                 }
@@ -716,6 +841,76 @@ namespace ClaudeGuardStudio
                 finally { sentinelBusy = false; }
             };
             killSwitchTimer.Start();
+        }
+
+        private async void TriggerLiveNetworkHeartbeatAsync()
+        {
+            if (netHeartbeatBusy) return;
+            netHeartbeatBusy = true;
+            try
+            {
+                string nodeToPing = liveActiveNodeName;
+                Task<int> tPing = !string.IsNullOrEmpty(nodeToPing)
+                    ? ClashController.TestNodeDelayAsync(nodeToPing)
+                    : Task.FromResult(0);
+                var tCf = AuditEngine.RunLiveCfHeartbeatAsync(currentSnap);
+                var tMode = ClashController.GetRoutingModeAsync();
+
+                await Task.WhenAll(tPing, tCf, tMode);
+
+                int ms = tPing.Result;
+                var hb = tCf.Result;
+                string remoteMode = tMode.Result;
+
+                await this.Dispatcher.InvokeAsync((Action)(() =>
+                {
+                    if (ms > 0)
+                    {
+                        livePingMs = ms;
+                        foreach (var kv in nodeDelayLabels)
+                        {
+                            if (!string.IsNullOrEmpty(nodeToPing) && kv.Key.EndsWith("||" + nodeToPing))
+                            {
+                                kv.Value.Text = FormatDelay(ms);
+                                kv.Value.Foreground = DelayBrush(ms);
+                            }
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(remoteMode) && remoteMode != currentRoutingMode)
+                    {
+                        currentRoutingMode = remoteMode;
+                        UpdateRoutingModeButtonsUI();
+                    }
+
+                    if (hb != null && hb.TlsCheck != null)
+                    {
+                        checkResults["tls"] = hb.TlsCheck;
+                        UpdateAuditRowUI(hb.TlsCheck);
+                    }
+
+                    lastLiveSyncUtc = DateTime.UtcNow;
+                    RefreshLiveTelemetryUI();
+                }));
+
+                // Real-time Exit IP drift detection! If Cloudflare Trace sees a different IP, auto re-audit!
+                if (hb != null && hb.Ok && !string.IsNullOrEmpty(hb.Ip) &&
+                    !string.IsNullOrEmpty(currentSnap.ExitIp) &&
+                    !string.Equals(hb.Ip, currentSnap.ExitIp, StringComparison.OrdinalIgnoreCase))
+                {
+                    string oldIp = currentSnap.ExitIp;
+                    string newIp = hb.Ip;
+                    await this.Dispatcher.InvokeAsync((Action)(() =>
+                    {
+                        AddLog("LIVE-DRIFT", string.Format("实时心跳检测到出口 IP 变化：{0} -> {1}，正在自动复检...", oldIp, newIp));
+                        toast.Show(string.Format("检测到出口 IP 变化 ({0} → {1})，自动复检中...", oldIp, newIp), "warn", 5000);
+                    }));
+                    if (!isChecking)
+                        await RunAuditAsync();
+                }
+            }
+            catch { }
+            finally { netHeartbeatBusy = false; }
         }
 
         private void UpdateLiveTrafficPanel(ClashController.ClaudeTrafficAudit traffic, KernelFirewallGuard.OsKernelSocketAudit osSock)
@@ -740,7 +935,8 @@ namespace ClaudeGuardStudio
             int osTun = osSock != null ? osSock.FakeIpTunSockets : 0;
             int osPub = osSock != null ? osSock.DirectPublicSockets : 0;
             int osUdp = osSock != null ? osSock.UdpEndpoints : 0;
-            txtTrafficSummary.Text = string.Format("活跃 {0} · 美区 {1} · 拦截 {2} · 内核(TUN {3} / UDP {4} / 直连 {5}) · WFP {6}",
+            txtTrafficSummary.Text = string.Format("{0} · 活跃 {1} · 美区 {2} · 拦截 {3} · 内核(TUN {4} / UDP {5} / 直连 {6}) · WFP {7}",
+                DateTime.Now.ToString("HH:mm:ss"),
                 traffic.LiveConnections.Count, traffic.ProxiedConns, traffic.RejectedConns,
                 osTun, osUdp, osPub,
                 KernelFirewallGuard.IsKernelLockActiveCached ? "ON" : "OFF");
