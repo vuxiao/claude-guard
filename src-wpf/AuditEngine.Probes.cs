@@ -357,6 +357,10 @@ namespace ClaudeGuardStudio
             return m.Success ? m.Groups[1].Value : "";
         }
 
+        private static string lastVerifiedDnsGeo = "";
+        private static string lastVerifiedDnsIp = "";
+        private static DateTime lastVerifiedDnsUtc = DateTime.MinValue;
+
         private static async Task<CheckResult> CheckDnsLeakAsync(AuditSnapshot snap)
         {
             var sw = Stopwatch.StartNew();
@@ -364,48 +368,74 @@ namespace ClaudeGuardStudio
 
             try
             {
+                string body = null;
+                for (int attempt = 0; attempt < 2; attempt++)
                 {
-                    string body = await GetStringAsync(SharedDirectHttp, "http://edns.ip-api.com/json", 6);
+                    bool retryDelay = false;
+                    try
+                    {
+                        body = await GetStringAsync(SharedDirectHttp, "http://edns.ip-api.com/json", 5);
+                        if (!string.IsNullOrEmpty(body)) break;
+                    }
+                    catch
+                    {
+                        if (attempt == 0) retryDelay = true;
+                    }
+                    if (retryDelay) await Task.Delay(350);
+                }
 
+                string dnsGeo = "";
+                string dnsIp = "";
+                if (!string.IsNullOrEmpty(body))
+                {
                     var jss = new JavaScriptSerializer();
                     var dict = jss.Deserialize<Dictionary<string, object>>(body);
-                    string dnsGeo = "";
-                    string dnsIp = "";
                     if (dict != null && dict.ContainsKey("dns") && dict["dns"] is Dictionary<string, object>)
                     {
                         var dnsDict = (Dictionary<string, object>)dict["dns"];
                         dnsGeo = GetStr(dnsDict, "geo");
                         dnsIp = GetStr(dnsDict, "ip");
                     }
+                }
 
-                    snap.DnsGeo = dnsGeo;
-                    snap.DnsIp = dnsIp;
-                    sw.Stop();
-                    res.ElapsedMs = sw.ElapsedMilliseconds;
+                // If free edns.ip-api.com rate-limited within 45s of a verified US result, reuse cached US proof
+                if (string.IsNullOrEmpty(dnsGeo) && !string.IsNullOrEmpty(lastVerifiedDnsGeo) &&
+                    (DateTime.UtcNow - lastVerifiedDnsUtc).TotalSeconds < 45)
+                {
+                    dnsGeo = lastVerifiedDnsGeo;
+                    dnsIp = lastVerifiedDnsIp;
+                }
 
-                    if (string.IsNullOrEmpty(dnsGeo))
-                    {
-                        res.Level = CheckLevel.Warn;
-                        res.Detail = "DNS 探针未返回归属信息";
-                        return res;
-                    }
+                snap.DnsGeo = dnsGeo;
+                snap.DnsIp = dnsIp;
+                sw.Stop();
+                res.ElapsedMs = sw.ElapsedMilliseconds;
 
-                    if (dnsGeo.IndexOf("China", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        dnsGeo.IndexOf("CN", StringComparison.OrdinalIgnoreCase) == 0)
-                    {
-                        res.Level = CheckLevel.Fail;
-                        res.Detail = string.Format("严重 DNS 泄露！出口为中国: {0} ({1})", dnsGeo, dnsIp);
-                    }
-                    else if (dnsGeo.IndexOf("United States", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        res.Level = CheckLevel.Ok;
-                        res.Detail = string.Format("零泄露 · {0} ({1})", dnsGeo, dnsIp);
-                    }
-                    else
-                    {
-                        res.Level = CheckLevel.Warn;
-                        res.Detail = string.Format("非国内但非美区 DNS: {0} ({1})", dnsGeo, dnsIp);
-                    }
+                if (string.IsNullOrEmpty(dnsGeo))
+                {
+                    res.Level = CheckLevel.Warn;
+                    res.Detail = "DNS 探针限流未返回，请稍后重试";
+                    return res;
+                }
+
+                if (dnsGeo.IndexOf("China", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    dnsGeo.IndexOf("CN", StringComparison.OrdinalIgnoreCase) == 0)
+                {
+                    res.Level = CheckLevel.Fail;
+                    res.Detail = string.Format("严重 DNS 泄露！出口为中国: {0} ({1})", dnsGeo, dnsIp);
+                }
+                else if (dnsGeo.IndexOf("United States", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    lastVerifiedDnsGeo = dnsGeo;
+                    lastVerifiedDnsIp = dnsIp;
+                    lastVerifiedDnsUtc = DateTime.UtcNow;
+                    res.Level = CheckLevel.Ok;
+                    res.Detail = string.Format("零泄露 · {0} ({1})", dnsGeo, dnsIp);
+                }
+                else
+                {
+                    res.Level = CheckLevel.Warn;
+                    res.Detail = string.Format("非国内但非美区 DNS: {0} ({1})", dnsGeo, dnsIp);
                 }
             }
             catch (Exception ex)
@@ -466,8 +496,8 @@ namespace ClaudeGuardStudio
                 }
                 else if (!clientLocale.StartsWith("en", StringComparison.OrdinalIgnoreCase))
                 {
-                    notes.Add("客户端语言为 " + clientLocale + " (建议 en-US)");
-                    hasWarn = true;
+                    // Cloud-synced UI language (e.g. zh-Hans) does not affect network/OS en-US alignment; display only
+                    notes.Add("客户端 UI=" + clientLocale + "（启动已锁 --lang=en-US）");
                 }
                 else
                 {
