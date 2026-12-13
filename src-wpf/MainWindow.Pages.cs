@@ -542,12 +542,43 @@ namespace ClaudeGuardStudio
             nodesContainer.Children.Clear();
             nodeGrids.Clear();
             nodeDelayLabels.Clear();
+            if (cachedGroups == null || cachedGroups.Count == 0) return;
 
+            // Default to first priority group (Claude / AI Main) so we render ~30 cards instead of 1,600!
+            if (string.IsNullOrEmpty(selectedNodeGroup) || !cachedGroups.Any(x => x.GroupName == selectedNodeGroup))
+                selectedNodeGroup = cachedGroups[0].GroupName;
+
+            // Sleek Group Filter Pill Bar
+            var pillBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
             foreach (var g in cachedGroups)
             {
-                var gRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 6, 0, 10) };
-                gRow.Children.Add(new TextBlock { Text = g.GroupName.Trim(), FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#48484A") });
-                gRow.Children.Add(new TextBlock { Text = "· " + g.CurrentNode, FontSize = 12, Foreground = BrushOf("#007AFF"), Margin = new Thickness(8, 1, 0, 0) });
+                string gName = g.GroupName;
+                bool active = (gName == selectedNodeGroup);
+                var pill = new Button
+                {
+                    Style = (Style)FindResource(active ? "PrimaryButton" : "SecondaryButton"),
+                    Content = gName.Trim(),
+                    Padding = new Thickness(13, 6, 13, 6),
+                    Margin = new Thickness(0, 0, 8, 8),
+                    FontSize = 12
+                };
+                pill.Click += (s, e) =>
+                {
+                    if (selectedNodeGroup == gName) return;
+                    selectedNodeGroup = gName;
+                    RenderClashNodes();
+                    Motion.FadeSlideIn(nodesContainer, 6, 140);
+                };
+                pillBar.Children.Add(pill);
+            }
+            nodesContainer.Children.Add(pillBar);
+
+            var visibleGroups = cachedGroups.Where(x => x.GroupName == selectedNodeGroup).ToList();
+            foreach (var g in visibleGroups)
+            {
+                var gRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 2, 0, 10) };
+                gRow.Children.Add(new TextBlock { Text = g.GroupName.Trim(), FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#1D1D1F") });
+                gRow.Children.Add(new TextBlock { Text = "· 当前：" + g.CurrentNode + "（共 " + g.Nodes.Count + " 个节点）", FontSize = 12, Foreground = BrushOf("#007AFF"), Margin = new Thickness(8, 1, 0, 0) });
                 nodesContainer.Children.Add(gRow);
 
                 var grid = new UniformGrid { Columns = 3, Margin = new Thickness(-6, 0, -6, 18) };

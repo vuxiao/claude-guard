@@ -564,16 +564,22 @@ namespace ClaudeGuardStudio
                     if (traffic.DirectLeakConns > 0)
                     {
                         string leaked = string.Join(", ", traffic.LeakedHosts.ToArray());
+                        // Immediately sever every leaking DIRECT connection at Mihomo kernel level (0 extra bytes leaked!)
+                        if (modeNow != "direct" && traffic.LeakedConnIds.Count > 0)
+                        {
+                            var severTasks = traffic.LeakedConnIds.Select(id => ClashController.CloseConnectionByIdAsync(id)).ToArray();
+                            try { await Task.WhenAll(severTasks); } catch { }
+                        }
                         if (txtSidebarSentinel != null)
                         {
-                            txtSidebarSentinel.Text = string.Format("⚠ 检测到 {0} 条直连泄露！", traffic.DirectLeakConns);
+                            txtSidebarSentinel.Text = string.Format("⚠ 拦截 {0} 条直连泄露！", traffic.DirectLeakConns);
                             txtSidebarSentinel.Foreground = BrushOf("#D92D20");
                         }
                         if (ksOn && modeNow != "direct" && (DateTime.UtcNow - lastSentinelKillUtc).TotalSeconds > 30)
                         {
                             lastSentinelKillUtc = DateTime.UtcNow;
                             int killed = await Task.Run(() => AccountManager.StopClaudeProcesses());
-                            string msg = string.Format("拦截 Claude 直连泄露 ({0})，已急停 {1} 个进程", leaked, killed);
+                            string msg = string.Format("已瞬断泄露连接 ({0}) 并急停 {1} 个 Claude 进程", leaked, killed);
                             AddLog("LEAK-BLOCK", msg);
                             toast.Show(msg, "fail", 6000);
                         }

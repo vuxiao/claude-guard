@@ -40,8 +40,11 @@ namespace ClaudeGuardStudio
         public static readonly string[] ClaudeWatchedDomains = new string[]
         {
             "claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "claude.fedstart.com",
-            "challenges.cloudflare.com", "hcaptcha.com", "datadoghq.com",
-            "statsigapi.net", "featuregates.org", "sentry.io", "sentry.dev"
+            "clau.de", "claude.dev", "ant.dev", "anthropic.team",
+            "challenges.cloudflare.com", "hcaptcha.com", "newassets.hcaptcha.com",
+            "datadoghq.com", "segment.io", "stripe.com", "stripe.network", "stripecdn.com",
+            "intercom.io", "intercomcdn.com", "intercomassets.com",
+            "statsig.anthropic.com", "statsigapi.net", "featuregates.org", "sentry.io", "sentry.dev"
         };
 
         // Audit probe domains pinned to GroupClaude so health checks measure Claude's exact exit
@@ -67,6 +70,9 @@ namespace ClaudeGuardStudio
             "DST-PORT,853,REJECT",
             "DOMAIN-KEYWORD,stun.,REJECT",
             "DOMAIN-SUFFIX,cloudflareinsights.com,REJECT",
+            "DOMAIN-SUFFIX,dns.alidns.com,REJECT",
+            "DOMAIN-SUFFIX,doh.pub,REJECT",
+            "DOMAIN-SUFFIX,doh.360.cn,REJECT",
             "DOMAIN-SUFFIX,httpdns.alicdn.com,REJECT",
             "DOMAIN,httpdns.danuoyi.tbcache.com,REJECT",
             "DOMAIN,httpdns.n.netease.com,REJECT",

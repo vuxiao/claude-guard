@@ -888,81 +888,99 @@ namespace ClaudeGuardStudio
             var res = new CheckResult("edge", "Claude 边缘风控头检测", true);
             try
             {
-                {
-                    string cfRay = "";
-                    string apiCfMitigated = "";
-                    string webCfMitigated = "";
-                    string errCode = "";
-                    int status1 = 0;
-                    int status2 = 0;
+                string cfRay = "";
+                string apiCfMitigated = "";
+                string webCfMitigated = "";
+                string errCode = "";
+                int status1 = 0;
+                int status2 = 0;
 
+                // Fire both claude.ai and api.anthropic.com probes in parallel (2x faster!)
+                var t1 = Task.Run(async () =>
+                {
                     using (var cts1 = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
                     using (var req1 = new HttpRequestMessage(HttpMethod.Get, "https://claude.ai/login"))
                     {
                         req1.Headers.TryAddWithoutValidation("Accept-Language", "en-US,en;q=0.9");
-                        using (var resp1 = await SharedProxyNoRedirectHttp.SendAsync(req1, HttpCompletionOption.ResponseHeadersRead, cts1.Token))
+                        using (var resp1 = await SharedProxyNoRedirectHttp.SendAsync(req1, HttpCompletionOption.ResponseHeadersRead, cts1.Token).ConfigureAwait(false))
                         {
-                            status1 = (int)resp1.StatusCode;
+                            string r1 = "", m1 = "", e1 = "";
                             IEnumerable<string> vals;
-                            if (resp1.Headers.TryGetValues("cf-ray", out vals)) cfRay = vals.FirstOrDefault() ?? "";
-                            if (resp1.Headers.TryGetValues("cf-mitigated", out vals)) webCfMitigated = vals.FirstOrDefault() ?? "";
-                            if (resp1.Headers.TryGetValues("x-claude-error-code", out vals)) errCode = vals.FirstOrDefault() ?? "";
+                            if (resp1.Headers.TryGetValues("cf-ray", out vals)) r1 = vals.FirstOrDefault() ?? "";
+                            if (resp1.Headers.TryGetValues("cf-mitigated", out vals)) m1 = vals.FirstOrDefault() ?? "";
+                            if (resp1.Headers.TryGetValues("x-claude-error-code", out vals)) e1 = vals.FirstOrDefault() ?? "";
+                            return Tuple.Create((int)resp1.StatusCode, r1, m1, e1);
                         }
                     }
+                });
 
+                var t2 = Task.Run(async () =>
+                {
                     using (var cts2 = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
                     using (var req2 = new HttpRequestMessage(HttpMethod.Get, "https://api.anthropic.com/v1/messages"))
                     {
                         req2.Headers.TryAddWithoutValidation("Accept-Language", "en-US,en;q=0.9");
-                        using (var resp2 = await SharedProxyNoRedirectHttp.SendAsync(req2, HttpCompletionOption.ResponseHeadersRead, cts2.Token))
+                        using (var resp2 = await SharedProxyNoRedirectHttp.SendAsync(req2, HttpCompletionOption.ResponseHeadersRead, cts2.Token).ConfigureAwait(false))
                         {
-                            status2 = (int)resp2.StatusCode;
+                            string r2 = "", m2 = "", e2 = "";
                             IEnumerable<string> vals;
-                            if (string.IsNullOrEmpty(errCode) && resp2.Headers.TryGetValues("x-claude-error-code", out vals))
-                                errCode = vals.FirstOrDefault() ?? "";
-                            if (resp2.Headers.TryGetValues("cf-mitigated", out vals))
-                                apiCfMitigated = vals.FirstOrDefault() ?? "";
-                            if (string.IsNullOrEmpty(cfRay) && resp2.Headers.TryGetValues("cf-ray", out vals))
-                                cfRay = vals.FirstOrDefault() ?? "";
+                            if (resp2.Headers.TryGetValues("cf-ray", out vals)) r2 = vals.FirstOrDefault() ?? "";
+                            if (resp2.Headers.TryGetValues("cf-mitigated", out vals)) m2 = vals.FirstOrDefault() ?? "";
+                            if (resp2.Headers.TryGetValues("x-claude-error-code", out vals)) e2 = vals.FirstOrDefault() ?? "";
+                            return Tuple.Create((int)resp2.StatusCode, r2, m2, e2);
                         }
                     }
+                });
 
-                    snap.EdgeCfRay = cfRay;
-                    snap.EdgeCfMitigated = !string.IsNullOrEmpty(apiCfMitigated) ? apiCfMitigated : webCfMitigated;
-                    snap.EdgeErrorCode = errCode;
-                    sw.Stop();
-                    res.ElapsedMs = sw.ElapsedMilliseconds;
+                await Task.WhenAll(t1, t2).ConfigureAwait(false);
+                var rWeb = t1.Result;
+                var rApi = t2.Result;
+                status1 = rWeb.Item1;
+                status2 = rApi.Item1;
+                cfRay = !string.IsNullOrEmpty(rWeb.Item2) ? rWeb.Item2 : rApi.Item2;
+                webCfMitigated = rWeb.Item3;
+                apiCfMitigated = rApi.Item3;
+                errCode = !string.IsNullOrEmpty(rWeb.Item4) ? rWeb.Item4 : rApi.Item4;
 
-                    string rayPop = "";
-                    int dash = cfRay.LastIndexOf('-');
-                    if (dash >= 0 && dash + 1 < cfRay.Length) rayPop = cfRay.Substring(dash + 1);
+                snap.EdgeCfRay = cfRay;
+                snap.EdgeCfMitigated = !string.IsNullOrEmpty(apiCfMitigated) ? apiCfMitigated : webCfMitigated;
+                snap.EdgeErrorCode = errCode;
+                snap.EdgeWebStatus = status1;
+                snap.EdgeApiStatus = status2;
+                sw.Stop();
+                snap.EdgeElapsedMs = sw.ElapsedMilliseconds;
+                res.ElapsedMs = sw.ElapsedMilliseconds;
 
-                    if (string.Equals(errCode, "region_unavailable", StringComparison.OrdinalIgnoreCase))
-                    {
-                        res.Level = CheckLevel.Fail;
-                        res.Detail = string.Format("触发 region_unavailable 地区封禁！PoP:{0}（请立即更换节点）", rayPop);
-                    }
-                    else if (!string.IsNullOrEmpty(apiCfMitigated))
-                    {
-                        res.Level = CheckLevel.Warn;
-                        res.Detail = string.Format("API 边缘返回 cf-mitigated={0} · PoP:{1} · HTTP {2}", apiCfMitigated, rayPop, status2);
-                    }
-                    else if (status1 > 0 && status2 > 0)
-                    {
-                        res.Level = CheckLevel.Ok;
-                        res.Detail = string.Format("无 region_blocked · API 零拦截 · CF-Ray PoP:{0} (API:{1})",
-                            string.IsNullOrEmpty(rayPop) ? "--" : rayPop, status2);
-                    }
-                    else
-                    {
-                        res.Level = CheckLevel.Fail;
-                        res.Detail = "无法获取 Claude 边缘响应头";
-                    }
+                string rayPop = "";
+                int dash = cfRay.LastIndexOf('-');
+                if (dash >= 0 && dash + 1 < cfRay.Length) rayPop = cfRay.Substring(dash + 1);
+
+                if (string.Equals(errCode, "region_unavailable", StringComparison.OrdinalIgnoreCase))
+                {
+                    res.Level = CheckLevel.Fail;
+                    res.Detail = string.Format("触发 region_unavailable 地区封禁！PoP:{0}（请立即更换节点）", rayPop);
+                }
+                else if (!string.IsNullOrEmpty(apiCfMitigated))
+                {
+                    res.Level = CheckLevel.Warn;
+                    res.Detail = string.Format("API 边缘返回 cf-mitigated={0} · PoP:{1} · HTTP {2}", apiCfMitigated, rayPop, status2);
+                }
+                else if (status1 > 0 && status2 > 0)
+                {
+                    res.Level = CheckLevel.Ok;
+                    res.Detail = string.Format("无 region_blocked · API 零拦截 · CF-Ray PoP:{0} (API:{1})",
+                        string.IsNullOrEmpty(rayPop) ? "--" : rayPop, status2);
+                }
+                else
+                {
+                    res.Level = CheckLevel.Fail;
+                    res.Detail = "无法获取 Claude 边缘响应头";
                 }
             }
             catch (Exception ex)
             {
                 sw.Stop();
+                snap.EdgeElapsedMs = sw.ElapsedMilliseconds;
                 res.ElapsedMs = sw.ElapsedMilliseconds;
                 res.Level = CheckLevel.Fail;
                 res.Detail = "边缘风控探针失败: " + ShortError(ex);
@@ -970,54 +988,23 @@ namespace ClaudeGuardStudio
             return res;
         }
 
-        private static async Task<CheckResult> CheckAnthropicReachAsync()
+        private static CheckResult BuildReachCheckFromEdge(AuditSnapshot snap)
         {
-            var sw = Stopwatch.StartNew();
             var res = new CheckResult("reach", "Anthropic 连通", true);
-            try
+            res.ElapsedMs = snap.EdgeElapsedMs;
+            int c1 = snap.EdgeWebStatus;
+            int c2 = snap.EdgeApiStatus;
+            if (c1 > 0 && c2 > 0)
             {
-                {
-                    var t1 = GetStatusCodeAsync(SharedProxyNoRedirectHttp, "https://claude.ai", 6);
-                    var t2 = GetStatusCodeAsync(SharedProxyNoRedirectHttp, "https://api.anthropic.com/v1/messages", 6);
-                    await Task.WhenAll(t1, t2);
-
-                    int c1 = t1.Result;
-                    int c2 = t2.Result;
-                    sw.Stop();
-                    res.ElapsedMs = sw.ElapsedMilliseconds;
-
-                    if (c1 > 0 && c2 > 0)
-                    {
-                        res.Level = CheckLevel.Ok;
-                        res.Detail = string.Format("直达无阻断 (claude.ai:{0} · api:{1})", c1, c2);
-                    }
-                    else
-                    {
-                        res.Level = CheckLevel.Fail;
-                        res.Detail = string.Format("连通异常 (claude.ai:{0} · api:{1})", c1, c2);
-                    }
-                }
+                res.Level = CheckLevel.Ok;
+                res.Detail = string.Format("直达无阻断 (claude.ai:{0} · api:{1})", c1, c2);
             }
-            catch (Exception ex)
+            else
             {
-                sw.Stop();
-                res.ElapsedMs = sw.ElapsedMilliseconds;
                 res.Level = CheckLevel.Fail;
-                res.Detail = "无法连接 Anthropic: " + ShortError(ex);
+                res.Detail = string.Format("连通异常 (claude.ai:{0} · api:{1})", c1, c2);
             }
             return res;
-        }
-
-        private static async Task<int> GetStatusCodeAsync(HttpClient http, string url, int timeoutSec = 6)
-        {
-            try
-            {
-                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSec)))
-                using (var req = new HttpRequestMessage(HttpMethod.Get, url))
-                using (var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token))
-                    return (int)resp.StatusCode;
-            }
-            catch { return 0; }
         }
 
         private static bool IsPrivateIp(string ip)

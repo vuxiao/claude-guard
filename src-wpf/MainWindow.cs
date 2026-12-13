@@ -97,6 +97,7 @@ namespace ClaudeGuardStudio
         private Button btnModeGlobal;
         private Button btnModeDirect;
         private string currentRoutingMode = "rule";
+        private string selectedNodeGroup = null;
 
         // Audit page
         private TextBlock txtAuditMeta;
@@ -250,10 +251,22 @@ namespace ClaudeGuardStudio
 
                 UpdateVpnButtonUI(false);
                 StartLiveTrafficFeed();
-                currentRoutingMode = await ClashController.GetRoutingModeAsync();
+
+                // Crash-recovery check: warn if previous session crashed while PC was in takeover mode
+                string preTakeoverFile = System.IO.Path.Combine(CoreManager.AppRoot, "data", "pre-takeover-state.json");
+                if (File.Exists(preTakeoverFile) && CoreManager.GetCurrentMode() == VpnRuntimeMode.Disconnected)
+                {
+                    AddLog("RECOVERY", "检测到上次异常退出时系统处于美区接管状态，可点击「一键开启」恢复或「一键还原」恢复原系统设置");
+                    toast.Show("检测到上次异常退出，可一键重连或一键还原原系统环境", "warn", 6000);
+                }
+
+                // Parallel startup: routing mode + 18-point audit + node list all run concurrently!
+                var tMode = ClashController.GetRoutingModeAsync();
+                var tAudit = RunAuditAsync();
+                var tNodes = LoadClashNodesAsync();
+                currentRoutingMode = await tMode;
                 UpdateRoutingModeButtonsUI();
-                await RunAuditAsync();
-                await LoadClashNodesAsync();
+                await Task.WhenAll(tAudit, tNodes);
             };
         }
 
@@ -626,14 +639,14 @@ namespace ClaudeGuardStudio
 
         private Border MakeAppleCard(UIElement child, Thickness? padding = null, double radius = 16)
         {
+            // No DropShadowEffect on text-containing container -> preserves razor-sharp ClearType & zero GPU offscreen passes
             return new Border
             {
                 Background = BrushOf("#FFFFFF"),
-                BorderBrush = BrushOf("#EAECEF"),
+                BorderBrush = BrushOf("#E5E7EB"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(radius),
                 Padding = padding ?? new Thickness(22, 18, 22, 18),
-                Effect = (Effect)FindResource("CardShadow"),
                 Child = child
             };
         }

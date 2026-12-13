@@ -209,6 +209,19 @@ namespace ClaudeGuardStudio
             }
         }
 
+        public static async Task<bool> CloseConnectionByIdAsync(string connId)
+        {
+            if (string.IsNullOrEmpty(connId)) return false;
+            try
+            {
+                using (var resp = await SendApiAsync(HttpMethod.Delete, "/connections/" + Uri.EscapeDataString(connId), null, 2).ConfigureAwait(false))
+                {
+                    return resp.IsSuccessStatusCode;
+                }
+            }
+            catch { return false; }
+        }
+
         public static async Task<bool> CloseAllConnectionsAsync()
         {
             try
@@ -298,6 +311,7 @@ namespace ClaudeGuardStudio
             public int DirectLeakConns;
             public string ActiveNodeName = "";
             public List<string> LeakedHosts = new List<string>();
+            public List<string> LeakedConnIds = new List<string>();
         }
 
         /// <summary>
@@ -380,6 +394,9 @@ namespace ClaudeGuardStudio
                                 string tag = !string.IsNullOrEmpty(host) ? host : destIp;
                                 if (!string.IsNullOrEmpty(tag) && !audit.LeakedHosts.Contains(tag))
                                     audit.LeakedHosts.Add(tag);
+                                string cid = GetStr(c, "id");
+                                if (!string.IsNullOrEmpty(cid))
+                                    audit.LeakedConnIds.Add(cid);
                             }
                         }
                         else

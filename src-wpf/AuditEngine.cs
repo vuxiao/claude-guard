@@ -62,6 +62,9 @@ namespace ClaudeGuardStudio
         public string EdgeCfRay = "";
         public string EdgeErrorCode = "";
         public string EdgeCfMitigated = "";
+        public int EdgeWebStatus = 0;
+        public int EdgeApiStatus = 0;
+        public long EdgeElapsedMs = 0;
         public string ClaudeDesktopVersion = "";
         public string ClaudeElectronVersion = "";
         public string ClaudeCliVersion = "";
@@ -465,8 +468,9 @@ namespace ClaudeGuardStudio
             var tIp    = ipTask.ContinueWith(t => onResult(t.Result));
             var tDnsTask = CheckDnsLeakAsync(snap);
             var tDns   = tDnsTask.ContinueWith(t => onResult(t.Result));
-            var tEdge  = CheckEdgeRiskHeadersAsync(snap).ContinueWith(t => onResult(t.Result));
-            var tReach = CheckAnthropicReachAsync().ContinueWith(t => onResult(t.Result));
+            var tEdgeTask = CheckEdgeRiskHeadersAsync(snap);
+            var tEdge  = tEdgeTask.ContinueWith(t => onResult(t.Result));
+            var tReach = tEdgeTask.ContinueWith(t => BuildReachCheckFromEdge(snap)).ContinueWith(t => onResult(t.Result));
 
             // Baseline consistency check against active Claude slot's last locked fingerprint
             var tBaseline = Task.Run(async () =>

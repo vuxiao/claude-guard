@@ -371,7 +371,7 @@
         </Setter>
     </Style>
 
-    <!-- Ultra-Clean macOS Overlay-style ScrollBar -->
+    <!-- Ultra-Clean macOS Overlay-style ScrollBar (Vertical & Horizontal) -->
     <Style TargetType="ScrollBar">
         <Setter Property="Width" Value="7"/>
         <Setter Property="Background" Value="Transparent"/>
@@ -397,6 +397,13 @@
                             </Track.Thumb>
                         </Track>
                     </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Orientation" Value="Horizontal">
+                            <Setter Property="Width" Value="Auto"/>
+                            <Setter Property="Height" Value="7"/>
+                            <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
