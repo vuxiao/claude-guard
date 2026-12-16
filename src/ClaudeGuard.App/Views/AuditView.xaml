@@ -1,0 +1,54 @@
+<!-- src/ClaudeGuard.App/Views/AuditView.xaml -->
+<UserControl x:Class="ClaudeGuard.App.Views.AuditView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="clr-namespace:ClaudeGuard.App.Converters">
+  <UserControl.Resources>
+    <conv:CheckLevelToLabelConverter x:Key="LevelLabel"/>
+    <conv:CheckLevelToBrushConverter x:Key="LevelBrush"/>
+    <conv:CheckLevelToBgConverter x:Key="LevelBg"/>
+    <conv:CheckLevelToRowBgConverter x:Key="RowBg"/>
+    <conv:BoolToVisibilityConverter x:Key="BoolVis"/>
+  </UserControl.Resources>
+  <StackPanel>
+    <DockPanel Margin="0,0,0,18">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button Content="导出脱敏报告" Style="{StaticResource SecondaryButton}" Command="{Binding ExportCommand}" Margin="0,0,8,0"/>
+        <Button Content="一键智能修复" Style="{StaticResource SecondaryButton}" Command="{Binding RepairCommand}" Margin="0,0,8,0"
+                Visibility="{Binding HasIssues, Converter={StaticResource BoolVis}}"/>
+        <Button Content="重新体检" Style="{StaticResource PrimaryButton}" Command="{Binding RunCommand}"/>
+      </StackPanel>
+      <StackPanel>
+        <TextBlock Text="环境体检" FontSize="24" FontWeight="Bold"/>
+        <TextBlock Text="{Binding MetaText}" FontSize="12.5" Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,4,0,0"/>
+      </StackPanel>
+    </DockPanel>
+
+    <Border Style="{StaticResource AppleCard}" Padding="10,10">
+      <ItemsControl ItemsSource="{Binding Rows}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Border CornerRadius="8" Padding="10,7" Margin="0,2" Background="{Binding Level, Converter={StaticResource RowBg}}">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="170"/>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="64"/>
+                  <ColumnDefinition Width="62"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Text="{Binding Summary}" FontSize="12.5" Foreground="{DynamicResource Brush.TextSecondary}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="8,0"/>
+                <TextBlock Grid.Column="2" Text="{Binding ElapsedText}" FontSize="11" FontFamily="Consolas" Foreground="{DynamicResource Brush.TextMuted}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                <Border Grid.Column="3" CornerRadius="8" Padding="10,3" Margin="8,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                        Background="{Binding Level, Converter={StaticResource LevelBg}}">
+                  <TextBlock Text="{Binding Level, Converter={StaticResource LevelLabel}}" FontSize="11" FontWeight="Bold"
+                             Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
+                </Border>
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </Border>
+  </StackPanel>
+</UserControl>

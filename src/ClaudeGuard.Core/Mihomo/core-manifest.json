@@ -1,0 +1,19 @@
+{
+  "coreVersion": "v1.19.10",
+  "coreZipUrl": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.10/mihomo-windows-amd64-compatible-v1.19.10.zip",
+  "coreZipSha256": "6ae922b2ced2b5845098eac03877804e8d2a65f24fa77331af5cc54de85d97d6",
+  "coreZipMaxBytes": 41943040,
+  "coreExeEntryName": "mihomo-windows-amd64-compatible.exe",
+  "dataAssets": [
+    { "name": "Country.mmdb",   "url": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb", "minBytes": 1048576, "maxBytes": 33554432, "required": true,  "kind": "Mmdb" },
+    { "name": "anthropic.mrs",  "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/anthropic.mrs",        "minBytes": 16, "maxBytes": 4194304,  "required": true,  "kind": "Mrs" },
+    { "name": "cn-domains.mrs", "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs",               "minBytes": 16, "maxBytes": 16777216, "required": true,  "kind": "Mrs" },
+    { "name": "cn-ip.mrs",      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs",                 "minBytes": 16, "maxBytes": 16777216, "required": true,  "kind": "Mrs" },
+    { "name": "openai.mrs",     "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/openai.mrs",           "minBytes": 16, "maxBytes": 4194304,  "required": false, "kind": "Mrs" },
+    { "name": "gemini.mrs",     "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/google-gemini.mrs",    "minBytes": 16, "maxBytes": 4194304,  "required": false, "kind": "Mrs" },
+    { "name": "xai.mrs",        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/xai.mrs",              "minBytes": 16, "maxBytes": 4194304,  "required": false, "kind": "Mrs" },
+    { "name": "perplexity.mrs", "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/perplexity.mrs",       "minBytes": 16, "maxBytes": 4194304,  "required": false, "kind": "Mrs" },
+    { "name": "ai-all.mrs",     "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.mrs",  "minBytes": 16, "maxBytes": 8388608,  "required": false, "kind": "Mrs" }
+  ],
+  "dataMirrorPrefixes": [ "https://gh-proxy.com/", "https://ghfast.top/" ]
+}

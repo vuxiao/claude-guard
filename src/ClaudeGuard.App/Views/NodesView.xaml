@@ -1,0 +1,119 @@
+<!-- src/ClaudeGuard.App/Views/NodesView.xaml -->
+<UserControl x:Class="ClaudeGuard.App.Views.NodesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <StackPanel>
+    <DockPanel Margin="0,0,0,18">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button Content="规则" Command="{Binding SetModeCommand}" CommandParameter="Rule" Margin="0,0,6,0">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsRuleMode}" Value="True">
+                  <Setter Property="Background" Value="{DynamicResource Brush.AccentSoft}"/>
+                  <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}"/>
+                  <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
+        <Button Content="全局" Command="{Binding SetModeCommand}" CommandParameter="Global" Margin="0,0,6,0">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsGlobalMode}" Value="True">
+                  <Setter Property="Background" Value="{DynamicResource Brush.AccentSoft}"/>
+                  <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}"/>
+                  <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
+        <Button Content="直连" Command="{Binding SetModeCommand}" CommandParameter="Direct" Margin="0,0,10,0">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsDirectMode}" Value="True">
+                  <Setter Property="Background" Value="{DynamicResource Brush.AccentSoft}"/>
+                  <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}"/>
+                  <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
+        <Button Content="智能优选" Style="{StaticResource SecondaryButton}" Command="{Binding AutoSelectBestCommand}" Margin="0,0,8,0"/>
+        <Button Content="并发测速" Style="{StaticResource PrimaryButton}" Command="{Binding TestDelaysCommand}"/>
+      </StackPanel>
+      <StackPanel>
+        <TextBlock Text="节点" FontSize="24" FontWeight="Bold"/>
+        <TextBlock Text="{Binding StatusText}" FontSize="12.5" Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,4,0,0"/>
+      </StackPanel>
+    </DockPanel>
+
+    <!-- Sleek Apple Group Filter Pill Bar -->
+    <ItemsControl ItemsSource="{Binding Groups}" Margin="0,0,0,10">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <WrapPanel/>
+        </ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate>
+          <RadioButton GroupName="NodeGroups" Style="{StaticResource GroupPillRadio}" Content="{Binding Name}"
+                       IsChecked="{Binding IsSelected, Mode=OneWay}"
+                       Command="{Binding DataContext.SelectGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                       CommandParameter="{Binding Name}"/>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <!-- Pure rounded CardButton nodes with crisp selected accent border -->
+    <ItemsControl ItemsSource="{Binding VisibleNodes}" Margin="-5,0,-5,0">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <UniformGrid Columns="3"/>
+        </ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate>
+          <Button Margin="5" Padding="15,13"
+                  Command="{Binding DataContext.SelectNodeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                  CommandParameter="{Binding}">
+            <Button.Style>
+              <Style TargetType="Button" BasedOn="{StaticResource CardButton}">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}"/>
+                    <Setter Property="BorderThickness" Value="1.5"/>
+                    <Setter Property="Background" Value="#F5F9FF"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Button.Style>
+            <StackPanel>
+              <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}"/>
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                        <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}"/>
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+              <DockPanel Margin="0,7,0,0">
+                <TextBlock DockPanel.Dock="Right" Text="{Binding DelayText}" FontSize="11.5" FontFamily="Consolas" Foreground="{DynamicResource Brush.Accent}"/>
+                <TextBlock Text="{Binding Type}" FontSize="11" Foreground="{DynamicResource Brush.TextMuted}"/>
+              </DockPanel>
+            </StackPanel>
+          </Button>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </StackPanel>
+</UserControl>

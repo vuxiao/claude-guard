@@ -1,0 +1,89 @@
+<!-- src/ClaudeGuard.App/Views/SubscriptionsView.xaml -->
+<UserControl x:Class="ClaudeGuard.App.Views.SubscriptionsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="clr-namespace:ClaudeGuard.App.Converters">
+  <UserControl.Resources>
+    <conv:BoolToVisibilityConverter x:Key="BoolVis"/>
+    <conv:StringNotEmptyToVisibilityConverter x:Key="StrVis"/>
+    <conv:SubscriptionFormatToLabelConverter x:Key="FmtLabel"/>
+  </UserControl.Resources>
+  <StackPanel>
+    <TextBlock Text="订阅与规则" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource Brush.TextPrimary}" Margin="2,0,0,6"/>
+    <TextBlock Text="{Binding StatusText}" FontSize="12.5" Foreground="{DynamicResource Brush.TextSecondary}" Margin="2,0,0,18" TextWrapping="Wrap"/>
+
+    <Border Style="{StaticResource AppleCard}" Margin="0,0,0,22">
+      <StackPanel>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="160"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <TextBox Grid.Column="0" Text="{Binding SubName, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleTextBox}" Margin="0,0,10,0" Tag="名称（可选）"/>
+          <TextBox Grid.Column="1" Text="{Binding SubUrl, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleTextBox}" Tag="粘贴 HTTPS 订阅链接、Base64 或 vless/vmess/trojan/ss/hy2 分享链接..."/>
+        </Grid>
+        <DockPanel Margin="0,12,0,0">
+          <CheckBox DockPanel.Dock="Left" IsChecked="{Binding DownloadViaProxy}" Content="优先走代理下载" VerticalAlignment="Center" FontSize="12"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="从 Clash 一键导入" Style="{StaticResource SecondaryButton}" Command="{Binding ImportFromClashCommand}" Margin="0,0,8,0"/>
+            <Button Content="导入 YAML" Style="{StaticResource SecondaryButton}" Command="{Binding ImportLocalCommand}" Margin="0,0,8,0"/>
+            <Button Content="添加订阅" Style="{StaticResource PrimaryButton}" Command="{Binding AddCommand}"/>
+          </StackPanel>
+        </DockPanel>
+      </StackPanel>
+    </Border>
+
+    <TextBlock Text="已保存的订阅" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextSecondary}" Margin="4,0,0,10"/>
+    <Border Style="{StaticResource AppleCard}" Margin="0,0,0,22" Padding="20,18"
+            Visibility="{Binding HasNoSubscriptions, Converter={StaticResource BoolVis}}">
+      <TextBlock Text="暂无已保存的订阅 — 请在上方粘贴订阅链接、导入本地 YAML，或点击「从 Clash 一键导入」。"
+                 FontSize="12.5" Foreground="{DynamicResource Brush.TextMuted}" TextWrapping="Wrap"/>
+    </Border>
+    <ItemsControl ItemsSource="{Binding Items}" Margin="0,0,0,22">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate>
+          <Border Style="{StaticResource AppleCard}" Margin="0,0,0,10" Padding="18,14">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Padding="10,4" CornerRadius="10" Background="#E8F8EE" Margin="0,0,8,0"
+                        Visibility="{Binding IsActive, Converter={StaticResource BoolVis}}">
+                  <TextBlock Text="当前启用" FontSize="11.5" FontWeight="SemiBold" Foreground="#1E8E3E"/>
+                </Border>
+                <Button Content="启用" Style="{StaticResource PrimaryButton}"
+                        Visibility="{Binding IsActive, Converter={StaticResource BoolVis}, ConverterParameter=invert}"
+                        Command="{Binding DataContext.ActivateCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" Margin="0,0,8,0"/>
+                <Button Content="更新" Style="{StaticResource SecondaryButton}"
+                        Visibility="{Binding Url, Converter={StaticResource StrVis}}"
+                        Command="{Binding DataContext.UpdateCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" Margin="0,0,8,0"/>
+                <Button Content="删除" Style="{StaticResource DangerButton}" Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+              </StackPanel>
+              <StackPanel>
+                <TextBlock Text="{Binding Name}" FontSize="14.5" FontWeight="SemiBold"/>
+                <TextBlock FontSize="12" Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,4,0,0">
+                  <Run Text="{Binding NodeCount, Mode=OneWay}"/>
+                  <Run Text=" 个节点 · 美国 "/>
+                  <Run Text="{Binding UsNodeCount, Mode=OneWay}"/>
+                  <Run Text=" 个 · "/>
+                  <Run Text="{Binding Format, Mode=OneWay, Converter={StaticResource FmtLabel}}"/>
+                </TextBlock>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <TextBlock Text="自定义分流规则（位于防泄露与 Claude 置顶规则之后）" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextSecondary}" Margin="4,0,0,4"/>
+    <TextBlock Text="{Binding RuleStatsText}" FontSize="11.5" Foreground="{DynamicResource Brush.TextMuted}" Margin="4,0,0,10"/>
+    <Border Style="{StaticResource AppleCard}">
+      <StackPanel>
+        <TextBox Text="{Binding CustomRulesText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AppleTextBox}" Height="96" AcceptsReturn="True" FontFamily="Consolas" VerticalScrollBarVisibility="Auto"
+                 Tag="每行一条分流规则（可选），例如：DOMAIN-SUFFIX,example.com,AI 总主力"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+          <Button Content="更新官方规则库" Style="{StaticResource SecondaryButton}" Command="{Binding UpdateRuleAssetsCommand}" Margin="0,0,8,0"/>
+          <Button Content="保存并热重载" Style="{StaticResource PrimaryButton}" Command="{Binding SaveCustomRulesCommand}"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </StackPanel>
+</UserControl>

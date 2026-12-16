@@ -1,0 +1,119 @@
+<!-- src/ClaudeGuard.App/Views/AccountsView.xaml -->
+<UserControl x:Class="ClaudeGuard.App.Views.AccountsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="clr-namespace:ClaudeGuard.App.Converters">
+  <UserControl.Resources>
+    <conv:BoolToVisibilityConverter x:Key="BoolVis"/>
+  </UserControl.Resources>
+  <StackPanel>
+    <DockPanel Margin="0,0,0,14">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button Content="归档当前槽位" Style="{StaticResource SecondaryButton}" Command="{Binding ArchiveActiveCommand}" Margin="0,0,8,0"/>
+        <Button Content="关闭当前平台" Style="{StaticResource DangerButton}" Command="{Binding StopPlatformCommand}"/>
+      </StackPanel>
+      <StackPanel>
+        <TextBlock Text="账号与实时流量" FontSize="24" FontWeight="Bold"/>
+        <TextBlock Text="{Binding PlatformSubtitle}" FontSize="12.5" Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+      </StackPanel>
+    </DockPanel>
+
+    <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+      <Button Content="Claude 桌面" Command="{Binding SelectPlatformCommand}" CommandParameter="ClaudeDesktop" Margin="0,0,8,0">
+        <Button.Style>
+          <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding IsDesktopPlatform}" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Brush.AccentSoft}"/>
+                <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}"/>
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Button.Style>
+      </Button>
+      <Button Content="Claude 网页" Command="{Binding SelectPlatformCommand}" CommandParameter="Web" Margin="0,0,8,0">
+        <Button.Style>
+          <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding IsWebPlatform}" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Brush.AccentSoft}"/>
+                <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}"/>
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Button.Style>
+      </Button>
+      <Button Content="Claude Code" Command="{Binding SelectPlatformCommand}" CommandParameter="ClaudeCode">
+        <Button.Style>
+          <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding IsCodePlatform}" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Brush.AccentSoft}"/>
+                <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}"/>
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Button.Style>
+      </Button>
+    </StackPanel>
+
+    <ItemsControl ItemsSource="{Binding Slots}" Margin="0,0,0,22">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <UniformGrid Columns="2"/>
+        </ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate>
+          <Border Style="{StaticResource AppleCard}" Margin="6" Padding="18,16">
+            <StackPanel>
+              <DockPanel>
+                <Border DockPanel.Dock="Right" CornerRadius="8" Padding="8,2" Background="{DynamicResource Brush.SuccessBg}"
+                        Visibility="{Binding IsActive, Converter={StaticResource BoolVis}}">
+                  <TextBlock Text="当前" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Brush.Success}"/>
+                </Border>
+                <TextBlock FontSize="14.5" FontWeight="SemiBold">
+                  <Run Text="["/><Run Text="{Binding Slot, Mode=OneWay}"/><Run Text="] "/><Run Text="{Binding Label, Mode=OneWay}"/>
+                </TextBlock>
+              </DockPanel>
+              <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                <Button Content="安全启动" Style="{StaticResource PrimaryButton}" Command="{Binding DataContext.LaunchSlotCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" Margin="0,0,8,0"/>
+                <Button Content="切换槽位" Style="{StaticResource SecondaryButton}"
+                        Visibility="{Binding IsActive, Converter={StaticResource BoolVis}, ConverterParameter=invert}"
+                        Command="{Binding DataContext.SwitchSlotCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" Margin="0,0,8,0"/>
+                <Button Content="改备注" Style="{StaticResource SecondaryButton}" Command="{Binding DataContext.RenameSlotCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <!-- Live Claude Traffic Monitor -->
+    <TextBlock Text="实时流量监控" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextSecondary}" Margin="4,0,0,10"/>
+    <Border Style="{StaticResource AppleCard}" Margin="0,0,0,22">
+      <StackPanel>
+        <DockPanel Margin="0,0,0,10">
+          <Button DockPanel.Dock="Right" Content="重置全部连接" Style="{StaticResource SecondaryButton}" Command="{Binding Traffic.CloseAllConnectionsCommand}"/>
+          <TextBlock Text="{Binding Traffic.SummaryText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource Brush.Success}" VerticalAlignment="Center"/>
+        </DockPanel>
+        <ListBox ItemsSource="{Binding Traffic.LiveRows}" Height="160" FontFamily="Consolas" FontSize="11.5" BorderBrush="{DynamicResource Brush.BorderSubtle}"/>
+      </StackPanel>
+    </Border>
+
+    <!-- Live Runtime Logs -->
+    <TextBlock Text="运行日志" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextSecondary}" Margin="4,0,0,10"/>
+    <Border Style="{StaticResource AppleCard}">
+      <StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+          <Button Content="复制日志" Style="{StaticResource SecondaryButton}" Command="{Binding Logs.CopyAllCommand}" Margin="0,0,8,0"/>
+          <Button Content="清空" Style="{StaticResource SecondaryButton}" Command="{Binding Logs.ClearCommand}"/>
+        </StackPanel>
+        <ListBox ItemsSource="{Binding Logs.Entries}" Height="150" FontFamily="Consolas" FontSize="11.5" BorderBrush="{DynamicResource Brush.BorderSubtle}"/>
+      </StackPanel>
+    </Border>
+  </StackPanel>
+</UserControl>

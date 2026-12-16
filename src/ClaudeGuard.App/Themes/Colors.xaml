@@ -1,0 +1,21 @@
+<!-- src/ClaudeGuard.App/Themes/Colors.xaml -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <SolidColorBrush x:Key="Brush.Canvas"        Color="#F5F5F7"/>
+  <SolidColorBrush x:Key="Brush.Sidebar"       Color="#ECEEF2"/>
+  <SolidColorBrush x:Key="Brush.Surface"       Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="Brush.SurfaceMuted"  Color="#F8F9FB"/>
+  <SolidColorBrush x:Key="Brush.Border"        Color="#E2E4EB"/>
+  <SolidColorBrush x:Key="Brush.BorderSubtle"  Color="#EAECEF"/>
+  <SolidColorBrush x:Key="Brush.TextPrimary"   Color="#1D1D1F"/>
+  <SolidColorBrush x:Key="Brush.TextSecondary" Color="#6E6E73"/>
+  <SolidColorBrush x:Key="Brush.TextMuted"     Color="#8E8E93"/>
+  <SolidColorBrush x:Key="Brush.Accent"        Color="#007AFF"/>
+  <SolidColorBrush x:Key="Brush.AccentHover"   Color="#0066D6"/>
+  <SolidColorBrush x:Key="Brush.Success"       Color="#1B8A3D"/>
+  <SolidColorBrush x:Key="Brush.SuccessBg"     Color="#E9F8EE"/>
+  <SolidColorBrush x:Key="Brush.Warning"       Color="#B86B00"/>
+  <SolidColorBrush x:Key="Brush.WarningBg"     Color="#FFF4E5"/>
+  <SolidColorBrush x:Key="Brush.Danger"        Color="#D92D20"/>
+  <SolidColorBrush x:Key="Brush.DangerBg"      Color="#FFECEB"/>
+</ResourceDictionary>

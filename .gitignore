@@ -1,13 +1,14 @@
 # === Private user data, VPN subscriptions, proxy configs & credentials (NEVER commit!) ===
 data/
 core/
+dist/
 backup-claude-prompts/
 tmp/
 ClaudeSwitcher-1.10.0-windows/
+CODE_REVIEW_DEEP.md
 
-# === Compiled binaries & logs (allow root ClaudeSwitcher.exe release binary) ===
+# === Compiled binaries & logs ===
 *.exe
-!ClaudeSwitcher.exe
 *.dll
 *.pdb
 *.log

@@ -1,0 +1,24 @@
+<!-- src/ClaudeGuard.App/Themes/Templates.xaml -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:vm="clr-namespace:ClaudeGuard.App.ViewModels"
+                    xmlns:views="clr-namespace:ClaudeGuard.App.Views">
+  <DataTemplate DataType="{x:Type vm:DashboardViewModel}">
+    <views:DashboardView/>
+  </DataTemplate>
+  <DataTemplate DataType="{x:Type vm:SubscriptionsViewModel}">
+    <views:SubscriptionsView/>
+  </DataTemplate>
+  <DataTemplate DataType="{x:Type vm:NodesViewModel}">
+    <views:NodesView/>
+  </DataTemplate>
+  <DataTemplate DataType="{x:Type vm:AuditViewModel}">
+    <views:AuditView/>
+  </DataTemplate>
+  <DataTemplate DataType="{x:Type vm:AccountsViewModel}">
+    <views:AccountsView/>
+  </DataTemplate>
+  <DataTemplate DataType="{x:Type vm:SettingsViewModel}">
+    <views:SettingsView/>
+  </DataTemplate>
+</ResourceDictionary>

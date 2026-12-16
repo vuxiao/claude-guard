@@ -1,0 +1,28 @@
+<!-- src/ClaudeGuard.App/Views/SettingsView.xaml -->
+<UserControl x:Class="ClaudeGuard.App.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <StackPanel>
+    <TextBlock Text="设置与守护" FontSize="24" FontWeight="Bold" Margin="2,0,0,18"/>
+
+    <Border Style="{StaticResource AppleCard}" Margin="0,0,0,18">
+      <StackPanel>
+        <CheckBox IsChecked="{Binding AutoConnectVpn}" Content="启动时自动连接内置 VPN" FontSize="13.5" Margin="0,0,0,14"/>
+        <CheckBox IsChecked="{Binding KillSwitchEnabled}" Content="开启断网急停与防火墙断网锁（仅在隧道建立后武装，绝不误杀）" FontSize="13.5" Margin="0,0,0,14"/>
+        <CheckBox IsChecked="{Binding SyncTerminalProxy}" Content="同步终端代理环境变量 (HTTP_PROXY / HTTPS_PROXY / TZ)" FontSize="13.5" Margin="0,0,0,14"/>
+        <CheckBox IsChecked="{Binding CloseToTray}" Content="点击窗口关闭按钮时最小化到系统托盘（独立于急停开关）" FontSize="13.5" Margin="0,0,0,14"/>
+        <CheckBox IsChecked="{Binding TrafficLogEnabled}" Content="记录 Claude 流量日志到 %LOCALAPPDATA%\ClaudeGuard\logs（按天滚动保留 7 天）" FontSize="13.5"/>
+      </StackPanel>
+    </Border>
+
+    <Border Style="{StaticResource AppleCard}">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="立即解除防火墙断网锁" Style="{StaticResource DangerButton}" Command="{Binding DisableKillSwitchNowCommand}"/>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="防火墙断网锁应急管理" FontSize="14" FontWeight="SemiBold"/>
+          <TextBlock Text="若上次异常退出遗留了防火墙阻断规则，可一键清除本组全部规则。" FontSize="12" Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,4,0,0"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </StackPanel>
+</UserControl>

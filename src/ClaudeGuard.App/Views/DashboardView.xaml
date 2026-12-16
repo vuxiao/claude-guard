@@ -1,0 +1,107 @@
+<!-- src/ClaudeGuard.App/Views/DashboardView.xaml -->
+<UserControl x:Class="ClaudeGuard.App.Views.DashboardView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctrl="clr-namespace:ClaudeGuard.App.Controls">
+  <StackPanel>
+    <TextBlock Text="概览" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource Brush.TextPrimary}" Margin="2,0,0,16"/>
+
+    <!-- Hero Card -->
+    <Border Style="{StaticResource AppleCard}" Padding="26,24" CornerRadius="18" Margin="0,0,0,22">
+      <Border.Background>
+        <ImageBrush ImageSource="/Assets/hero-bg.jpg" Stretch="UniformToFill" Opacity="0.92"/>
+      </Border.Background>
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+
+        <ctrl:ScoreRing Grid.Column="0" Margin="0,0,24,0" Value="{Binding Score}" RingBrush="{Binding ScoreBrush}" Label="{Binding ScoreLabel}"/>
+
+        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+          <TextBlock Text="{Binding HeroLocation}" FontSize="21" FontWeight="Bold" Foreground="{DynamicResource Brush.TextPrimary}" TextWrapping="Wrap"/>
+          <TextBlock Text="{Binding HeroMeta}" FontSize="12.5" Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+          <Button Content="重新体检" Style="{StaticResource SecondaryButton}" Command="{Binding RefreshAuditCommand}" Margin="0,0,10,0"/>
+          <Button Content="{Binding VpnButtonText}" Command="{Binding ToggleVpnCommand}" MinWidth="136">
+            <Button.Style>
+              <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Brush.SuccessBg}"/>
+                    <Setter Property="Foreground" Value="{DynamicResource Brush.Success}"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Button.Style>
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- Quick Launch (pure rounded CardButton, ZERO square blue hover box!) -->
+    <TextBlock Text="快速启动" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextSecondary}" Margin="4,0,0,10"/>
+    <UniformGrid Columns="3" Margin="-7,0,-7,22">
+      <Button Style="{StaticResource CardButton}" Command="{Binding LaunchDesktopCommand}" Margin="7" Padding="18,16">
+        <StackPanel>
+          <TextBlock Text="Claude 桌面端" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextPrimary}"/>
+          <TextBlock Text="{Binding DesktopBadge}" FontSize="11.5" Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Button>
+      <Button Style="{StaticResource CardButton}" Command="{Binding LaunchWebCommand}" Margin="7" Padding="18,16">
+        <StackPanel>
+          <TextBlock Text="Claude 网页版" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextPrimary}"/>
+          <TextBlock Text="{Binding WebBadge}" FontSize="11.5" Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Button>
+      <Button Style="{StaticResource CardButton}" Command="{Binding LaunchCliCommand}" Margin="7" Padding="18,16">
+        <StackPanel>
+          <TextBlock Text="Claude Code" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextPrimary}"/>
+          <TextBlock Text="{Binding CliBadge}" FontSize="11.5" Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Button>
+    </UniformGrid>
+
+    <!-- Live Summary Strip -->
+    <TextBlock Text="实时状态" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextSecondary}" Margin="4,0,0,10"/>
+    <Border Style="{StaticResource AppleCard}" Padding="14,16">
+      <UniformGrid Columns="3">
+        <StackPanel Margin="14,2">
+          <TextBlock Text="DNS 与出口" FontSize="11.5" Foreground="{DynamicResource Brush.TextMuted}"/>
+          <TextBlock Text="{Binding DnsTitle}" FontSize="16" FontWeight="SemiBold" Margin="0,6,0,3"/>
+          <TextBlock Text="{Binding DnsSub}" FontSize="11.5" Foreground="{DynamicResource Brush.TextSecondary}" TextWrapping="Wrap"/>
+        </StackPanel>
+        <StackPanel Margin="14,2">
+          <TextBlock Text="{Binding ClockTitle}" FontSize="11.5" Foreground="{DynamicResource Brush.TextMuted}"/>
+          <TextBlock Text="{Binding UsClockTime}" FontSize="16" FontWeight="SemiBold" Margin="0,6,0,3"/>
+          <TextBlock Text="{Binding UsClockDate}" FontSize="11.5" Foreground="{DynamicResource Brush.TextSecondary}"/>
+        </StackPanel>
+        <Button Command="{Binding OpenAuditCommand}" Cursor="Hand" Margin="6,0" Padding="8,2"
+                Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                FocusVisualStyle="{x:Null}">
+          <Button.Template>
+            <ControlTemplate TargetType="Button">
+              <Border x:Name="bg" Background="Transparent" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                <ContentPresenter/>
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                  <Setter TargetName="bg" Property="Background" Value="#F2F4F8"/>
+                </Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Button.Template>
+          <StackPanel>
+            <TextBlock Text="环境审计" FontSize="11.5" Foreground="{DynamicResource Brush.TextMuted}"/>
+            <TextBlock Text="{Binding AuditSummary}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextPrimary}" Margin="0,6,0,3"/>
+            <TextBlock Text="{Binding AuditSub}" FontSize="11.5" Foreground="{DynamicResource Brush.Accent}"/>
+          </StackPanel>
+        </Button>
+      </UniformGrid>
+    </Border>
+  </StackPanel>
+</UserControl>
