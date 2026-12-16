@@ -1,5 +1,5 @@
 ﻿# tools/Build-Installer.ps1
-# 一键生成自包含零依赖单文件安装程序 dist\installer\ClaudeGuard-Setup-3.0.0.exe
+# 一键生成自包含零依赖单文件安装程序 dist\installer\ClaudeGuard-Setup-4.0.0.exe
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $publishDir = Join-Path $root "dist\publish"
@@ -10,9 +10,9 @@ if ($LASTEXITCODE -ne 0) { throw "Tests failed." }
 
 Write-Host "[2/3] Publishing self-contained win-x64 binaries..." -ForegroundColor Cyan
 if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
-dotnet publish (Join-Path $root "src\ClaudeGuard.App\ClaudeGuard.App.csproj") -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o $publishDir --nologo
+dotnet publish (Join-Path $root "src\ClaudeGuard.App\ClaudeGuard.App.csproj") -c Release -r win-x64 --self-contained true -p:Version=4.0.0 -p:DebugType=None -p:DebugSymbols=false -o $publishDir --nologo
 if ($LASTEXITCODE -ne 0) { throw "App publish failed." }
-dotnet publish (Join-Path $root "src\ClaudeGuard.Elevator\ClaudeGuard.Elevator.csproj") -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o $publishDir --nologo
+dotnet publish (Join-Path $root "src\ClaudeGuard.Elevator\ClaudeGuard.Elevator.csproj") -c Release -r win-x64 --self-contained true -p:Version=4.0.0 -p:DebugType=None -p:DebugSymbols=false -o $publishDir --nologo
 if ($LASTEXITCODE -ne 0) { throw "Elevator publish failed." }
 
 Write-Host "[3/3] Compiling Inno Setup installer..." -ForegroundColor Cyan

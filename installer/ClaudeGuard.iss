@@ -1,6 +1,6 @@
-; Claude Guard 3.0.0 一键安装程序脚本 (Inno Setup)
+; Claude Guard 4.0.0 一键安装程序脚本 (Inno Setup)
 #define MyAppName "Claude Guard"
-#define MyAppVersion "3.0.0"
+#define MyAppVersion "4.0.0"
 #define MyAppPublisher "Claude Guard"
 #define MyAppExeName "ClaudeGuard.exe"
 

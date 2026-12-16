@@ -32,7 +32,7 @@
               <Image Source="/Assets/app-icon.png" Width="34" Height="34" Stretch="UniformToFill"/>
               <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
                 <TextBlock Text="Claude Guard" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource Brush.TextPrimary}"/>
-                <TextBlock Text="AI Pure Environment v3" FontSize="10.5" Foreground="{DynamicResource Brush.TextMuted}"/>
+                <TextBlock Text="AI Pure Environment v4" FontSize="10.5" Foreground="{DynamicResource Brush.TextMuted}"/>
               </StackPanel>
             </StackPanel>
 

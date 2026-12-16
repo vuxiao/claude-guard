@@ -11,8 +11,8 @@
     <DebugType>portable</DebugType>
     <Company>Claude Guard</Company>
     <Product>Claude Guard</Product>
-    <!-- 版本由 CI 从 git tag 注入：dotnet build -p:Version=3.0.0 -->
-    <Version Condition="'$(Version)' == ''">3.0.0-dev</Version>
+    <!-- 版本由 CI 从 git tag 注入：dotnet build -p:Version=4.0.0 -->
+    <Version Condition="'$(Version)' == ''">4.0.0</Version>
     <Copyright>© Claude Guard</Copyright>
   </PropertyGroup>
 </Project>

@@ -1,4 +1,4 @@
-# Claude Guard 3.0.0
+# Claude Guard v4.0.0
 
 原生 Windows WPF（**.NET 8 / C# 12**）打造的 **动态出口 IP 纯净 AI 环境与 Claude 安全启动器**，采用最小权限双进程架构（`asInvoker` UI + `requireAdministrator` 命名管道提权服务 `ClaudeGuard.Elevator`），内置独立 Mihomo 内核管理、18 项实时环境体检、动态地区指纹引擎与防火墙断网锁。
 
@@ -38,7 +38,7 @@ ClaudeGuard.sln
 # 运行全部单元测试
 dotnet test ClaudeGuard.sln -c Release
 
-# 一键编译自包含免依赖安装包 -> dist\installer\ClaudeGuard-Setup-3.0.0.exe
+# 一键编译自包含免依赖安装包 -> dist\installer\ClaudeGuard-Setup-4.0.0.exe
 powershell -ExecutionPolicy Bypass -File .\tools\Build-Installer.ps1
 ```
 
