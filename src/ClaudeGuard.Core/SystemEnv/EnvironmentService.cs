@@ -202,7 +202,7 @@ public sealed class EnvironmentService(
                     core.Mode == VpnRuntimeMode.ExternalClash ? "复用外部 Clash：保持系统代理原状" : "原本未开启"));
             }
 
-            // 9. 终端环境变量（可选；只有代理端口确实在监听时才写）
+            // 9. 终端环境变量：默认仅同步 TZ 并清理残留代理变量（L3 TUN 透明接管无需全局 HTTP_PROXY/ALL_PROXY，避免国内软件受影响）
             if (options.SyncUserEnvProxy && core.ActiveProxyEndpoint is { } ep)
             {
                 if (!await NetUtil.IsPortOpenAsync(ep.Host, ep.Port, TimeSpan.FromSeconds(1), ct).ConfigureAwait(false))
@@ -220,6 +220,17 @@ public sealed class EnvironmentService(
                     if (env.Ok) snap = await MarkAsync(snap, TakeoverItem.UserEnvironment, ct).ConfigureAwait(false);
                     Report(report.Add("终端代理变量", env, "", StepStatus.Warning));
                 }
+            }
+            else
+            {
+                var env = UserEnvironment.Apply(new Dictionary<string, string?>
+                {
+                    ["HTTP_PROXY"] = null, ["HTTPS_PROXY"] = null, ["ALL_PROXY"] = null, ["NO_PROXY"] = null,
+                    ["http_proxy"] = null, ["https_proxy"] = null, ["all_proxy"] = null, ["no_proxy"] = null,
+                    ["TZ"] = targetIanaTz
+                });
+                if (env.Ok) snap = await MarkAsync(snap, TakeoverItem.UserEnvironment, ct).ConfigureAwait(false);
+                Report(report.Add("终端环境变量", env, "L3 TUN 透明接管（未写全局代理变量，国内软件直连不受影响）", StepStatus.Warning));
             }
 
             // 10. Claude 客户端语言（可选）

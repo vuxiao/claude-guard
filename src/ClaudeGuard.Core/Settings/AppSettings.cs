@@ -6,7 +6,7 @@ public sealed record AppSettings
 {
     public bool FirstRunCompleted { get; init; }
     public bool AutoConnectOnStartup { get; init; }               // 默认 false
-    public bool SyncTerminalProxyEnv { get; init; } = true;
+    public bool SyncTerminalProxyEnv { get; init; }               // 默认 false：L3 TUN 全局透明接管，不污染用户代理环境变量，避免国内软件异常或断网残留
     public bool KillSwitchEnabled { get; init; } = true;
     public bool KillSwitchIncludesClaudeCode { get; init; }        // 默认不杀 CLI（SEC-21）
     public bool CloseToTray { get; init; } = true;                 // 与急停解耦

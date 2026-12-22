@@ -27,7 +27,7 @@ public sealed record TakeoverOptions(
     bool TakeOverExternalClash,
     bool EnableKillSwitch = true,
     bool IncludeClaudeCodeInKillSwitch = false,      // 与 AppSettings.KillSwitchIncludesClaudeCode 默认一致（SEC-21）
-    bool SyncUserEnvProxy = true,                    // 与 AppSettings.SyncTerminalProxyEnv 默认一致
+    bool SyncUserEnvProxy = false,                   // 与 AppSettings.SyncTerminalProxyEnv 默认一致（L3 TUN 透明接管无需写全局代理变量）
     bool AlignClaudeLocale = true,
     string? TargetTimeZoneId = null,
     string? TargetIanaTimeZone = null,
